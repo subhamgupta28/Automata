@@ -178,6 +178,19 @@ public class AutomationService {
         return "Action routed to " + automations.size() + " automation(s)";
     }
 
+    /**
+     * Runs exactly one automation with the given payload, without writing the payload to the
+     * device's stored data and without touching other automations on the same trigger device.
+     */
+    public void triggerNow(String automationId, String triggerDeviceId, Map<String, Object> payload, String user) {
+        ExecutionPlan plan = planCache.get(automationId);
+        if (plan != null && plan.hasCoalition()) {
+            orchestrator.execute(automationId, payload, user, triggerDeviceId, plan.getHomeId());
+        } else {
+            orchestrator.execute(automationId, payload, user);
+        }
+    }
+
     private List<Automation> findAutomationsForDevice(String deviceId) {
         Set<String> seen = new LinkedHashSet<>();
         List<Automation> result = new ArrayList<>();

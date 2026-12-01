@@ -9,6 +9,9 @@ import dev.automata.automata.repository.AttributeRepository;
 import dev.automata.automata.repository.DataRepository;
 import dev.automata.automata.repository.DeviceChartsRepository;
 import dev.automata.automata.repository.DeviceRepository;
+import dev.automata.automata.service.analytics.SensorInsightsBuilder;
+import dev.automata.automata.service.analytics.SensorStatsCalculator;
+import com.mongodb.client.MongoCursor;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.data.domain.Sort;
@@ -77,7 +80,18 @@ public class AnalyticsServiceV2 {
                 .map(p -> String.valueOf(p.get("dateDay")))
                 .collect(Collectors.toList());
 
-        Map<String, AttributeStats> stats = computeStats(deviceId, attrs, from, to);
+        // Aggregation (Mongo-side) gives the bucketed chart series; stats come from either the
+        // lightweight aggregation or the richer single-pass calculator below.
+        Map<String, AttributeStats> stats;
+        SensorStatsCalculator.Result rich = null;
+
+        if (req.isDetailed()) {
+            Map<String, Double> priorAvgs = computePriorAvgs(deviceId, attrs, from.minus(Duration.between(from, to)), from);
+            rich = analyze(deviceId, attrs, from, to, priorAvgs);
+            stats = toDtoStats(rich);
+        } else {
+            stats = computeStats(deviceId, attrs, from, to);
+        }
 
         // Derived scores for env sensors
         Integer aqiScore = null;
@@ -87,7 +101,7 @@ public class AnalyticsServiceV2 {
             aqiLabel = airQualityLabel(aqiScore);
         }
 
-        return SensorSummaryDto.builder()
+        SensorSummaryDto.SensorSummaryDtoBuilder out = SensorSummaryDto.builder()
                 .deviceId(deviceId)
                 .deviceName(device.getName())
                 .sensorType(sensorType)
@@ -96,7 +110,106 @@ public class AnalyticsServiceV2 {
                 .dataPoints(points)
                 .stats(stats)
                 .airQualityScore(aqiScore)
-                .airQualityLabel(aqiLabel)
+                .airQualityLabel(aqiLabel);
+
+        if (rich != null) {
+            out.meta(toMeta(rich, from, to, granularity, points.size()))
+                    .hourlyProfile(rich.hourlyProfile())
+                    .weekdayProfile(rich.weekdayProfile())
+                    .anomalies(rich.anomalies().stream()
+                            .map(a -> SensorSummaryDto.Anomaly.builder()
+                                    .key(a.key()).at(a.at()).value(a.value())
+                                    .zScore(a.zScore()).kind(a.kind()).build())
+                            .collect(Collectors.toList()))
+                    .correlations(rich.correlations().stream()
+                            .map(c -> SensorSummaryDto.Correlation.builder()
+                                    .keyA(c.keyA()).keyB(c.keyB()).r(c.r())
+                                    .samples(c.samples()).strength(c.strength()).build())
+                            .collect(Collectors.toList()))
+                    .gaps(rich.gaps().stream()
+                            .map(g -> SensorSummaryDto.Gap.builder()
+                                    .start(g.start()).end(g.end()).seconds(g.seconds()).build())
+                            .collect(Collectors.toList()))
+                    .insights(SensorInsightsBuilder.build(sensorType, rich, from, to, req.getTariff()));
+        }
+        return out.build();
+    }
+
+    // ──────────────────────────────────────────────────────────
+    // Extended analytics (single streaming pass over raw readings)
+    // ──────────────────────────────────────────────────────────
+
+    /**
+     * Streams the window's raw readings in time order into {@link SensorStatsCalculator}.
+     * Only the needed fields are projected, and memory stays bounded regardless of window size.
+     */
+    @SuppressWarnings("unchecked")
+    private SensorStatsCalculator.Result analyze(String deviceId, List<Attribute> attrs,
+                                                 Instant from, Instant to, Map<String, Double> priorAvgs) {
+        List<SensorStatsCalculator.AttrSpec> specs = attrs.stream()
+                .map(a -> new SensorStatsCalculator.AttrSpec(a.getKey(), a.getUnits() == null ? "" : a.getUnits()))
+                .collect(Collectors.toList());
+        SensorStatsCalculator calc = new SensorStatsCalculator(specs, from, to, priorAvgs);
+
+        // Uses the plain MongoDB driver cursor (stable across Spring Data versions) so readings are
+        // streamed in batches instead of being loaded into memory all at once.
+        Document filter = new Document("deviceId", deviceId)
+                .append("updateDate", new Document("$gte", Date.from(from)).append("$lte", Date.from(to)));
+        Document projection = new Document("_id", 0).append("updateDate", 1);
+        for (Attribute a : attrs) projection.append("data." + a.getKey(), 1);
+
+        try (MongoCursor<Document> cursor = mongoTemplate.getCollection("data")
+                .find(filter)
+                .projection(projection)
+                .sort(new Document("updateDate", 1))
+                .batchSize(2000)
+                .cursor()) {
+            while (cursor.hasNext()) {
+                Document doc = cursor.next();
+                Date d = doc.get("updateDate") instanceof Date dd ? dd : null;
+                if (d == null) continue;
+                Object raw = doc.get("data");
+                calc.accept(d.toInstant(), raw instanceof Map<?, ?> m ? (Map<String, Object>) m : null);
+            }
+        }
+        return calc.finish();
+    }
+
+    private Map<String, AttributeStats> toDtoStats(SensorStatsCalculator.Result res) {
+        Map<String, AttributeStats> out = new LinkedHashMap<>();
+        res.stats().forEach((k, s) -> out.put(k, AttributeStats.builder()
+                .key(s.key()).unit(s.unit())
+                .current(s.current()).min(s.min()).max(s.max()).avg(s.avg()).trend(s.trend())
+                .count(s.count()).first(s.first()).median(s.median()).p5(s.p5()).p95(s.p95())
+                .stdDev(s.stdDev()).sum(s.sum()).delta(s.delta()).priorAvg(s.priorAvg())
+                .direction(s.direction())
+                .lastAt(s.lastAt()).minAt(s.minAt()).maxAt(s.maxAt())
+                .peakHour(s.peakHour()).lowHour(s.lowHour())
+                .threshold(s.threshold()).exceedancePct(s.exceedancePct())
+                .binary(s.binary()).activePct(s.activePct()).activations(s.activations())
+                .estimatedKwh(s.integratedKwh())
+                .build()));
+        return out;
+    }
+
+    private SensorSummaryDto.QueryMeta toMeta(SensorStatsCalculator.Result res, Instant from, Instant to,
+                                              String granularity, int bucketCount) {
+        Instant now = Instant.now();
+        return SensorSummaryDto.QueryMeta.builder()
+                .from(from).to(to)
+                .granularity(granularity)
+                .timezone(IST.getId())
+                .bucketCount(bucketCount)
+                .totalReadings(res.totalReadings())
+                .firstReading(res.firstReading())
+                .lastReading(res.lastReading())
+                .lastSeenSecondsAgo(res.lastReading() == null ? null
+                        : Math.max(0, Duration.between(res.lastReading(), now).getSeconds()))
+                .medianSampleIntervalSec(res.medianIntervalSec())
+                .completenessPct(res.completenessPct())
+                .gapCount(res.gaps().size())
+                .totalDowntimeSeconds(res.totalDowntimeSec())
+                .generatedAt(now)
                 .build();
     }
 
@@ -128,16 +241,55 @@ public class AnalyticsServiceV2 {
         return new Instant[]{from, to};
     }
 
-    private String resolveGranularity(AnalyticsQueryRequest req, Instant from, Instant to) {
-        if (!"auto".equalsIgnoreCase(req.getGranularity()) && req.getGranularity() != null) {
-            return req.getGranularity();
+    /** Upper bound on chart points per request, so a fine resolution on a long window can't overload the UI/DB. */
+    private static final int MAX_CHART_POINTS = 1500;
+
+    private record Bin(String unit, int size, String dateFormat) {
+        long seconds() {
+            return switch (unit) {
+                case "minute" -> size * 60L;
+                case "hour" -> size * 3600L;
+                default -> size * 86400L;
+            };
         }
-        long hours = Duration.between(from, to).toHours();
-        if (hours <= 2) return "5min";
-        if (hours <= 12) return "30min";
-        if (hours <= 48) return "1h";
-        if (hours <= 336) return "6h";   // ≤14 days
-        return "1d";
+    }
+
+    /** Parses "<N>min", "<N>h" or "<N>d" (e.g. 1min, 5min, 10min, 15min, 3h, 12h, 1d). Returns null if invalid. */
+    private Bin parseBin(String g) {
+        if (g == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d{1,4})(min|h|d)$").matcher(g.trim().toLowerCase());
+        if (!m.matches()) return null;
+        int n = Integer.parseInt(m.group(1));
+        if (n < 1) return null;
+        return switch (m.group(2)) {
+            case "min" -> new Bin("minute", n, "%m-%d %H:%M");
+            case "h" -> new Bin("hour", n, "%m-%d %H:00");
+            default -> new Bin("day", n, "%Y-%m-%d");
+        };
+    }
+
+    private String resolveGranularity(AnalyticsQueryRequest req, Instant from, Instant to) {
+        long windowSecs = Math.max(1, Duration.between(from, to).getSeconds());
+
+        // Explicit override: honour it if valid and it wouldn't produce an excessive number of points
+        String requested = req.getGranularity();
+        if (requested != null && !"auto".equalsIgnoreCase(requested)) {
+            Bin b = parseBin(requested);
+            if (b != null && windowSecs / b.seconds() <= MAX_CHART_POINTS) {
+                return requested.trim().toLowerCase();
+            }
+        }
+
+        // Auto: aim for roughly 60–250 points per chart
+        long hours = Duration.ofSeconds(windowSecs).toHours();
+        if (hours <= 2) return "1min";     // 1h  -> 60 points
+        if (hours <= 12) return "5min";    // 6h  -> 72 points
+        if (hours <= 24) return "10min";   // 24h -> 144 points
+        if (hours <= 48) return "15min";   // 48h -> 192 points
+        if (hours <= 168) return "1h";     // 7d  -> 168 points
+        if (hours <= 720) return "3h";     // 30d -> 240 points
+        if (hours <= 2160) return "12h";   // 90d -> 180 points
+        return "1d";                       // 1yr -> 365 points
     }
 
     // ──────────────────────────────────────────────────────────
@@ -159,36 +311,11 @@ public class AnalyticsServiceV2 {
         );
 
         // ── Granularity → unit / binSize / dateFormat ──────────
-        int binSize;
-        String unit;
-        String dateFormat;
-        switch (granularity) {
-            case "5min" -> {
-                binSize = 5;
-                unit = "minute";
-                dateFormat = "%m-%d %H:%M";
-            }
-            case "30min" -> {
-                binSize = 30;
-                unit = "minute";
-                dateFormat = "%m-%d %H:%M";
-            }
-            case "1h" -> {
-                binSize = 1;
-                unit = "hour";
-                dateFormat = "%m-%d %H:00";
-            }
-            case "6h" -> {
-                binSize = 6;
-                unit = "hour";
-                dateFormat = "%m-%d %H:00";
-            }
-            default -> {
-                binSize = 1;
-                unit = "day";
-                dateFormat = "%Y-%m-%d";
-            }
-        }
+        Bin bin = parseBin(granularity);
+        if (bin == null) bin = new Bin("day", 1, "%Y-%m-%d");
+        int binSize = bin.size();
+        String unit = bin.unit();
+        String dateFormat = bin.dateFormat();
 
         // ── Stage 1: $project — dateTrunc slot + numeric cast ──
         Document projectDoc = new Document();

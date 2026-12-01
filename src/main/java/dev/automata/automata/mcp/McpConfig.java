@@ -11,10 +11,11 @@ public class McpConfig {
     @Bean
     public ToolCallbackProvider mcpToolCallbackProvider(
             DeviceTools deviceTools,
-            AutomationTools automationTools
+            AutomationTools automationTools,
+            MediaTools mediaTools
     ) {
         return MethodToolCallbackProvider.builder()
-                .toolObjects(deviceTools, automationTools)
+                .toolObjects(deviceTools, automationTools, mediaTools)
                 .build();
     }
 }
