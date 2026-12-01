@@ -80,8 +80,8 @@ export default function LightBulbCard({
                 >
                     <LightbulbIcon
                         sx={{
-                            width: 16,
-                            height: 16,
+                            width: 26,
+                            height: 26,
                             color: isOn ? "#FFFFFF" : "#9E9E9E"
                         }}
                     />

@@ -146,7 +146,7 @@ export const EnergyNode = React.memo(({id, data, isConnectable, selected}) => {
                 className="card-glow-container"
                 variant="elevated" style={{
                 background: 'transparent',
-                // boxShadow: 'rgb(35 35 35) 0px 0px 96px 6px inset',
+                boxShadow: "rgb(35 35 35) 0px 0px 120px 6px inset",
                 border: `1px solid ${C.border}`,
                 // backdropFilter: 'blur(4px)',
                 backgroundColor: 'rgb(0 0 0 / 0%)',

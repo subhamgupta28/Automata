@@ -324,7 +324,7 @@ export const BatteryCardNode = React.memo(({id, data, isConnectable, selected}) 
                     height: "100%",
                     minWidth: width,
                     borderRadius: "12px",
-                    boxShadow: "rgb(30 30 30) 0px 0px 36px 6px inset",
+                    boxShadow: "rgb(35 35 35) 0px 0px 120px 6px inset",
                     backdropFilter: "blur(4px)",
                     position: "relative",
                     overflow: "hidden",
