@@ -221,7 +221,7 @@ public class SystemMetrics {
         return Map.of("msg", "error");
     }
 
-    @Scheduled(fixedRate = 360000)
+    @Scheduled(fixedRate = 30000)
     public void save() {
         var data = getData();
         if (data != null) {

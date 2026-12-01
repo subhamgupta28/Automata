@@ -13,4 +13,10 @@ public class AnalyticsQueryRequest {
 
     // Granularity override: "auto", "5min", "30min", "1h", "6h", "1d"
     private String granularity = "auto";
+
+    // Set false to skip the extended pass (profiles, anomalies, correlations, insights) for a lighter response
+    private boolean detailed = true;
+
+    // Optional price per kWh; when present, energy insights include estimated cost
+    private Double tariff;
 }

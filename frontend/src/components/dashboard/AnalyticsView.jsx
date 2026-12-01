@@ -9,6 +9,8 @@
  *  • Air Quality Score badge for ENV devices
  *  • Sidebar device list + grid overview toggle
  *  • Live WebSocket merge
+ *  • Extended analytics (AnalyticsInsights): data quality, insights, daily rhythm,
+ *    anomalies, correlations; richer per-attribute tooltips
  */
 
 import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from "react";
@@ -54,6 +56,7 @@ import {useCachedDevices} from "../../services/AppCacheContext.jsx";
 import {getAnalyticsV2, getLastDataByDeviceId} from "../../services/apis.jsx";
 import {useDeviceLiveData} from "../../services/DeviceDataProvider.jsx";
 import LoadingScreen from "../../utils/LoadingScreen.jsx";
+import AnalyticsInsights from "./AnalyticsInsights.jsx";
 
 dayjs.extend(relativeTime);
 
@@ -129,12 +132,30 @@ function fmtVal(v, unit) {
     return isNaN(num) ? "—" : `${num.toFixed(1)}${unit ? ` ${unit}` : ""}`;
 }
 
+// Multi-line tooltip text for the extended per-attribute stats (empty if backend is older)
+function statTooltip(s) {
+    const lines = [];
+    if (s.median != null) lines.push(`Median ${fmtVal(s.median, s.unit)}`);
+    if (s.p5 != null && s.p95 != null) lines.push(`5–95%: ${fmtVal(s.p5, "")} – ${fmtVal(s.p95, s.unit)}`);
+    if (s.stdDev != null) lines.push(`Std dev ${fmtVal(s.stdDev, s.unit)}`);
+    if (s.delta != null) lines.push(`Change over period ${s.delta > 0 ? "+" : ""}${fmtVal(s.delta, s.unit)}`);
+    if (s.priorAvg != null) lines.push(`Previous period avg ${fmtVal(s.priorAvg, s.unit)}`);
+    if (s.peakHour != null) lines.push(`Usually highest ~${String(s.peakHour).padStart(2, "0")}:00, lowest ~${String(s.lowHour).padStart(2, "0")}:00`);
+    if (s.exceedancePct != null) lines.push(`Above ${s.threshold}: ${s.exceedancePct}% of the time`);
+    if (s.binary && s.activePct != null) lines.push(`On ${s.activePct}% of the time · ${s.activations} activations`);
+    if (s.estimatedKwh != null) lines.push(`≈ ${s.estimatedKwh} kWh used`);
+    if (s.count != null) lines.push(`${s.count.toLocaleString()} readings`);
+    return lines.join("\n");
+}
+
 // ─── Stat chip row ────────────────────────────────────────────
 const StatChipRow = memo(function StatChipRow({stats = {}}) {
     return (
         <Stack direction="row" flexWrap="wrap" gap={1} mb={2}>
             {Object.values(stats).map(s => (
-                <Box key={s.key} sx={{
+                <Tooltip key={s.key} arrow placement="top" disableHoverListener={s.median == null}
+                         title={<span style={{whiteSpace: "pre-line"}}>{statTooltip(s)}</span>}>
+                <Box sx={{
                     background: GLASS, border: `1px solid ${GLASS_B}`,
                     borderRadius: "10px", px: 1.5, py: 0.75, minWidth: 110,
                 }}>
@@ -157,6 +178,7 @@ const StatChipRow = memo(function StatChipRow({stats = {}}) {
                                     sx={{color: "#aaa", fontSize: "0.6rem"}}>≈{fmtVal(s.avg, "")}</Typography>
                     </Stack>
                 </Box>
+                </Tooltip>
             ))}
         </Stack>
     );
@@ -369,14 +391,23 @@ function SensorPanel({summary, chartType}) {
             </Box>
         );
     }
+    let panel;
     switch (summary.sensorType) {
         case "ENV":
-            return <EnvChartPanel summary={summary} chartType={chartType}/>;
+            panel = <EnvChartPanel summary={summary} chartType={chartType}/>;
+            break;
         case "ENERGY":
-            return <EnergyChartPanel summary={summary} chartType={chartType}/>;
+            panel = <EnergyChartPanel summary={summary} chartType={chartType}/>;
+            break;
         default:
-            return <GenericChartPanel summary={summary} chartType={chartType}/>;
+            panel = <GenericChartPanel summary={summary} chartType={chartType}/>;
     }
+    return (
+        <>
+            {panel}
+            <AnalyticsInsights summary={summary}/>
+        </>
+    );
 }
 
 // ─── Time Travel Toolbar ──────────────────────────────────────
@@ -632,12 +663,14 @@ export {CustomTabPanel};
 function ChartPane({device, query}) {
     const [summary, setSummary] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [error, setError] = useState(null);
     const [chartType, setChartType] = useState("line");
     const {messages} = useDeviceLiveData();
     const abortRef = useRef(null);
 
     const fetchData = useCallback(async () => {
         setLoading(true);
+        setError(null);
         try {
             abortRef.current?.abort();
             const ctrl = new AbortController();
@@ -645,7 +678,12 @@ function ChartPane({device, query}) {
             const data = await getAnalyticsV2(device.id, query);
             setSummary(data);
         } catch (e) {
-            if (e.name !== "CanceledError" && e.name !== "AbortError") console.error(e);
+            if (e.name !== "CanceledError" && e.name !== "AbortError") {
+                console.error(e);
+                // Surface the failure instead of leaving the panel silently blank
+                const status = e?.response?.status;
+                setError(status ? `Server returned HTTP ${status}` : (e?.message ?? "Request failed"));
+            }
         } finally {
             setLoading(false);
         }
@@ -698,6 +736,12 @@ function ChartPane({device, query}) {
                         ))}
                     </Stack>
                     <Skeleton variant="rounded" height={260} sx={{borderRadius: "12px"}}/>
+                </Box>
+            ) : error ? (
+                <Box sx={{display: "flex", flexDirection: "column", alignItems: "center", py: 6, color: "#ef5350"}}>
+                    <SensorsOff sx={{fontSize: 40, mb: 1}}/>
+                    <Typography variant="body2">Couldn't load analytics</Typography>
+                    <Typography variant="caption" sx={{color: "#777"}}>{error}</Typography>
                 </Box>
             ) : (
                 <SensorPanel summary={summary} chartType={chartType}/>

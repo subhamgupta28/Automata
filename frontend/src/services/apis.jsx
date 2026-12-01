@@ -1017,6 +1017,8 @@ export const getAnalyticsV2 = async (deviceId, params = {}) => {
     if (params.from) query.set("from", params.from);
     if (params.to) query.set("to", params.to);
     if (params.granularity) query.set("granularity", params.granularity);
+    if (params.tariff != null) query.set("tariff", params.tariff);          // price per kWh -> energy cost insights
+    if (params.detailed === false) query.set("detailed", "false");          // skip extended analytics pass
     const response = await api.get(`main/analyticsV2/${deviceId}?${query.toString()}`);
     return response.data;
 };

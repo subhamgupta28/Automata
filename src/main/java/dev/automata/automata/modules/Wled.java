@@ -134,6 +134,8 @@ public class Wled {
                     case "color1" -> append(payload, "CL=" + value);
                     case "color2" -> append(payload, "C2=" + value);
                     case "preset", "presets" -> append(payload, "PL=" + value);
+                    case "effect", "fx" -> append(payload, "FX=" + value);
+                    case "color" -> append(payload, "CL=" + value);
                 }
             }
 
