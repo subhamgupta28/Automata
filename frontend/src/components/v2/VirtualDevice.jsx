@@ -10,7 +10,7 @@ import {useDeviceLiveData} from "../../services/DeviceDataProvider.jsx";
 import {useCardGlowEffect} from "../../utils/useCardGlowEffect.jsx";
 import '../../App.css'
 import {MapView} from "../charts/MapView.jsx";
-import SpotifyPlayer from "../integrations/SpotifyPlayer.jsx";
+// import SpotifyPlayer from "../integrations/SpotifyPlayer.jsx";
 import RadarRoomView from "../device_types/RadarRoomView.jsx";
 import ProtectedView from "./ProtectedView.jsx";
 import {getVirtualDeviceLockedState, unlockVirtualDevice} from "../../services/apis.jsx";
@@ -176,7 +176,7 @@ export const VirtualDevice = React.memo(({id, data, isConnectable, selected}) =>
                 variant="elevated"
                 style={{
                     background: 'transparent',
-                    boxShadow: 'rgb(30 30 30) 0px 0px 36px 10px inset',
+                    boxShadow: "rgb(35 35 35) 0px 0px 120px 6px inset",
                     // border: `1px solid ${C.border}`,
                     backdropFilter: 'blur(4px)',
                     backgroundColor: 'rgb(0 0 0 / 10%)',
@@ -233,9 +233,9 @@ export const VirtualDevice = React.memo(({id, data, isConnectable, selected}) =>
                                          deviceAttributes={devices.filter(d => d.id === device.attributes[0].extras.id)[0].attributes}/>
                         </div>
                     ))}
-                    {mediaDevices.map(device => (
-                        <SpotifyPlayer device={device}/>
-                    ))}
+                    {/*{mediaDevices.map(device => (*/}
+                    {/*    <SpotifyPlayer device={device}/>*/}
+                    {/*))}*/}
                     {isModalOpen && (
                         <CustomModal
                             map={null}

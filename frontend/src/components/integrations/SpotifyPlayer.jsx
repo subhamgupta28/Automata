@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {alpha, Box, IconButton, Slider, Stack, Tooltip, Typography,} from '@mui/material';
 import {
     DevicesOther,
@@ -99,7 +99,7 @@ function NothingPlaying() {
 
 // ── Main Component ─────────────────────────────────────────────────────────
 
-export default function SpotifyPlayer() {
+export const SpotifyPlayer = React.memo(({id, data, isConnectable, selected}) => {
     const {
         authenticated, player, devices, loading,
         login, play, pause, next, previous, seek, setVolume, transferTo,
@@ -178,8 +178,8 @@ export default function SpotifyPlayer() {
     return (
         <Box
             sx={{
-                width: 350,
-                height: 170,
+                width: 380,
+                height: 180,
                 borderRadius: "6px",
                 overflow: 'hidden',
                 position: 'relative',
@@ -520,4 +520,4 @@ export default function SpotifyPlayer() {
             </Stack>
         </Box>
     );
-}
+});
