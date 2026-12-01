@@ -25,6 +25,7 @@ import {EnergyConsumptionCarouselNode} from "./EnergyConsumptionCarouselNode.jsx
 import {EnergyBatteryChartNode} from "./EnergyBatteryChartNode.jsx";
 import {BatteryCardNode} from "./BatteryCard.jsx";
 import {useIsMobile} from "../../utils/useIsMobile.jsx";
+import {SpotifyPlayer} from "../integrations/SpotifyPlayer.jsx";
 
 
 const nodeTypes = {
@@ -33,6 +34,7 @@ const nodeTypes = {
     energyNodeCarousel: EnergyConsumptionCarouselNode,
     batteryCardNode: BatteryCardNode,
     energyNodeChart: EnergyBatteryChartNode,
+    media: SpotifyPlayer
     // energyChildNode: EnergyChildNode
 };
 
@@ -55,6 +57,9 @@ const createNodes = (virtualDevices) => {
                 break;
             case "BatteryCardNode":
                 type = "batteryCardNode";
+                break;
+            case "Media":
+                type = "media";
                 break;
             default:
                 type = "virtualDeviceNode";
@@ -170,7 +175,11 @@ function DashboardDetail() {
                 defaultViewport={defaultViewport}
                 nodeTypes={nodeTypes}
             >
-                <Panel position="bottom-right" style={{marginRight: isMobile ? '8px' : '80px', marginBottom: 'calc(8px + var(--safe-bottom))', display: 'flex'}}>
+                <Panel position="bottom-right" style={{
+                    marginRight: isMobile ? '8px' : '80px',
+                    marginBottom: 'calc(8px + var(--safe-bottom))',
+                    display: 'flex'
+                }}>
                     {editUi && <NodeInspector dashboard={"v2"}/>}
                     <IconButton variant="outlined" size='small' color="primary" onClick={handleEdit}
                                 style={{marginLeft: '10px'}}>
