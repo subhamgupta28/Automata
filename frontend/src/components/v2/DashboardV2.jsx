@@ -26,6 +26,7 @@ import {EnergyBatteryChartNode} from "./EnergyBatteryChartNode.jsx";
 import {BatteryCardNode} from "./BatteryCard.jsx";
 import {useIsMobile} from "../../utils/useIsMobile.jsx";
 import {SpotifyPlayer} from "../integrations/SpotifyPlayer.jsx";
+import SystemMetricsCardNode from "./SystemMetricsCard.jsx";
 
 
 const nodeTypes = {
@@ -34,7 +35,8 @@ const nodeTypes = {
     energyNodeCarousel: EnergyConsumptionCarouselNode,
     batteryCardNode: BatteryCardNode,
     energyNodeChart: EnergyBatteryChartNode,
-    media: SpotifyPlayer
+    media: SpotifyPlayer,
+    systemMetricsNode: SystemMetricsCardNode
     // energyChildNode: EnergyChildNode
 };
 
@@ -60,6 +62,9 @@ const createNodes = (virtualDevices) => {
                 break;
             case "Media":
                 type = "media";
+                break;
+            case "SystemMetrics":
+                type = "systemMetricsNode";
                 break;
             default:
                 type = "virtualDeviceNode";

@@ -203,6 +203,7 @@ const DashboardEditor = ({change, existingDevice}) => {
                     <MenuItem key={'Weather'} value={'Weather'}>Weather</MenuItem>
                     <MenuItem key={'EnergyCarousel'} value={'EnergyCarousel'}> Energy Carousel</MenuItem>
                     <MenuItem key={'BatteryCardNode'} value={'BatteryCardNode'}> Battery Card</MenuItem>
+                    <MenuItem key={'SystemMetrics'} value={'SystemMetrics'}> System Metrics</MenuItem>
                     <MenuItem key={'EnergyChart'} value={'EnergyChart'}> Energy Chart</MenuItem>
                     <MenuItem key={'Sensors'} value={'Sensors'}> Sensors </MenuItem>
                     <MenuItem key={'Lights'} value={'Lights'}> Lights </MenuItem>

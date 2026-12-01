@@ -1,406 +1,342 @@
 import React, {useEffect, useRef} from "react";
-import {Box, Card, Chip, Typography} from "@mui/material";
+import {Box, Card, Typography} from "@mui/material";
+import BoltIcon from "@mui/icons-material/Bolt";
 
 /**
  * LiquidLevelCard
- * MUI card (default 140x140, width/height adjustable) with a realistic, canvas-rendered liquid.
+ * Battery-style card: header, liquid tank, stats. The tank has its own space,
+ * so 0-100% always maps to the full visible height of the liquid.
  *
  * Props:
- *  - width          number   card width in px, default 140
- *  - height         number   card height in px, default 140
- *  - level          (0-100)  liquid level, default 50
- *  - threshold      (0-100)  at or above this level the liquid turns red and pulses, default 80
- *  - title          string   overlay title inside the card
- *  - subtitleTop    string   small subtitle at the top of the card
- *  - subtitleBottom string   small subtitle at the bottom of the liquid area (above the footer)
- *  - footerLeft     string   first footer text
- *  - footerRight    string   second footer text
- *
- * Realism details:
- *  - three wave layers, each a sum of sine waves with different speed/phase
- *  - the surface "sloshes" (bigger waves) when the level changes, then settles
- *  - depth gradient, bright surface highlight, rising bubbles
- *  - critical state: red tint, faster/choppier waves, pulsing glow
+ *  - width, height   card size in px (default 140 x 210)
+ *  - level           (0-100) liquid level
+ *  - threshold       (0-100) at or below this level the liquid turns red
+ *  - title           device name
+ *  - subtitleTop     status: "CHARGING" | "DISCHARGING" | "FULL"
+ *  - subtitleBottom  short live reading shown under the percentage
+ *  - totalWh, usedWh optional stats
+ *  - FooterComp      optional node rendered at the bottom
  */
 
-const SIZE = 140; // default for both width and height
-
-const PALETTE = {
-    normal: {top: [180, 180, 180], bottom: [140, 140, 140]},
-    critical: {top: [255, 120, 110], bottom: [150, 15, 15]},
+// [light, mid, deep]
+const TONES = {
+    normal: {light: [94, 234, 190], mid: [20, 184, 135], deep: [6, 95, 75]},
+    charging: {light: [125, 190, 255], mid: [47, 124, 240], deep: [22, 62, 150]},
+    critical: {light: [255, 138, 128], mid: [230, 57, 57], deep: [122, 18, 24]},
 };
 
-const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
-const rgb = (c, a = 0.5) =>
-    `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const rgba = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const blend = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
-export default function LiquidLevelCard({
-                                            width = SIZE,
-                                            height = SIZE,
-                                            level = 50,
-                                            threshold = 80,
-                                            title = "",
-                                            subtitleTop = "",
-                                            subtitleBottom = "",
-                                            footerLeft = "",
-                                            footerRight = "",
-                                            totalWh = "",
-                                            usedWh = "",
-                                            FooterComp
-                                        }) {
-    const value = Math.min(100, Math.max(0, Number(level) || 0));
-    const critical = value <= threshold;
+function formatStat(v) {
+    if (v === null || v === undefined || v === "") return "—";
+    const n = Number(v);
+    if (!Number.isFinite(n)) return String(v);
+    if (Math.abs(n) >= 10000) return `${(n / 1000).toFixed(1)}k`;
+    return String(Math.round(n * 10) / 10);
+}
 
+// ─── Liquid canvas ────────────────────────────────────────────────────────────
+
+function LiquidCanvas({level, tone, charging}) {
     const canvasRef = useRef(null);
-    const propsRef = useRef({value, critical});
-    propsRef.current = {value, critical};
+    const targetRef = useRef({level, tone, charging});
+    targetRef.current = {level, tone, charging};
 
     useEffect(() => {
         const canvas = canvasRef.current;
         const ctx = canvas.getContext("2d");
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = width * dpr;
-        canvas.height = height * dpr;
-        ctx.scale(dpr, dpr);
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-        const reduceMotion = window.matchMedia?.(
-            "(prefers-reduced-motion: reduce)"
-        ).matches;
+        let w = 0, h = 0, raf;
+        const resize = () => {
+            const dpr = Math.min(window.devicePixelRatio || 1, 3);
+            w = canvas.clientWidth;
+            h = canvas.clientHeight;
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        };
+        resize();
+        const observer = new ResizeObserver(resize);
+        observer.observe(canvas);
 
-        // simulation state
-        const st = {
-            level: propsRef.current.value, // animated level
-            slosh: 0, // extra wave energy after level changes
-            redMix: propsRef.current.critical ? 1 : 0, // smooth colour blend
+        const start = TONES[targetRef.current.tone];
+        const sim = {
+            level: targetRef.current.level,
+            slosh: 0,
             t: 0,
-            bubbles: Array.from({length: 9}, () => ({
-                x: Math.random() * width,
-                y: Math.random() * height,
-                r: 1 + Math.random() * 2.2,
-                v: 6 + Math.random() * 12,
-                ph: Math.random() * 6.28,
+            colors: {light: [...start.light], mid: [...start.mid], deep: [...start.deep]},
+            bubbles: Array.from({length: 10}, () => ({
+                x: Math.random(), // 0-1 of width
+                y: Math.random(), // 0-1 of liquid depth, 0 = bottom
+                r: 0.8 + Math.random() * 1.6,
+                v: 0.18 + Math.random() * 0.3,
+                phase: Math.random() * 6.28,
             })),
         };
 
-        let raf;
         let last = performance.now();
-
-        const surfaceY = (x, base, amp, t, layer, crit) => {
-            const k = crit ? 1.35 : 1; // choppier when critical
-            const ph = layer * 1.7;
-            return (
-                base +
-                Math.sin(x * 0.034 * k + t * (1.1 + layer * 0.35) + ph) * amp +
-                Math.sin(x * 0.071 * k - t * (1.7 + layer * 0.2) + ph * 2) * amp * 0.45 +
-                Math.sin(x * 0.0135 + t * 0.6 + ph * 3) * amp * 0.6
-            );
-        };
 
         const frame = (now) => {
             const dt = Math.min(0.05, (now - last) / 1000);
             last = now;
-            const {value: target, critical: crit} = propsRef.current;
+            const target = targetRef.current;
 
-            // ease level toward target; feed the difference into slosh energy
-            const diff = target - st.level;
-            const step = diff * Math.min(1, dt * 3);
-            st.level += step;
-            st.slosh = Math.min(6, st.slosh + Math.abs(step) * 0.5);
-            st.slosh *= Math.pow(0.35, dt); // decay
-            st.redMix += ((crit ? 1 : 0) - st.redMix) * Math.min(1, dt * 4);
-            st.t += dt * (reduceMotion ? 0 : crit ? 1.6 : 1);
+            // ease level and colour toward their targets
+            const step = (target.level - sim.level) * Math.min(1, dt * 3);
+            sim.level += step;
+            sim.slosh = Math.min(3, sim.slosh + Math.abs(step) * 0.3) * Math.pow(0.3, dt);
+            Object.keys(sim.colors).forEach((key) => {
+                sim.colors[key] = blend(sim.colors[key], TONES[target.tone][key], Math.min(1, dt * 4));
+            });
+            if (!reduceMotion) sim.t += dt * (target.charging ? 1.5 : 1);
 
-            const lvl = st.level;
-            ctx.clearRect(0, 0, width, height);
+            ctx.clearRect(0, 0, w, h);
 
-            if (lvl > 0.2) {
-                // less wave at the extremes so it never looks broken when nearly empty/full
-                const edge = Math.min(1, lvl / 6, (100 - lvl) / 6 + 0.35);
-                const rest = (crit ? 3.2 : 2.4) * edge;
-                const amp = rest + st.slosh * edge;
-                const base = height - (lvl / 100) * height;
+            if (sim.level > 0.2) {
+                const {light, mid, deep} = sim.colors;
+                const base = h - (sim.level / 100) * h;
+                // waves flatten near empty and full, so they never clip
+                const amp = Math.max(0, Math.min(2.2 + sim.slosh, base, h - base));
+                const k = (Math.PI * 2) / Math.max(w, 1);
 
-                const top = mix(PALETTE.normal.top, PALETTE.critical.top, st.redMix);
-                const bottom = mix(
-                    PALETTE.normal.bottom,
-                    PALETTE.critical.bottom,
-                    st.redMix
-                );
-                const pulse = crit ? 0.5 + 0.5 * Math.sin(st.t * 4) : 0;
+                // always within [-amp, +amp], averaging to the true level
+                const waveY = (x, speed, phase) =>
+                    base +
+                    amp * (0.75 * Math.sin(x * k * 1.15 + sim.t * speed + phase) +
+                        0.25 * Math.sin(x * k * 2.4 - sim.t * speed * 1.4 + phase * 2));
 
-                const layers = [
-                    {layer: 2, alpha: 0.35, shift: -3, a: 0.8},
-                    {layer: 1, alpha: 0.55, shift: -1, a: 0.95},
-                    {layer: 0, alpha: 1, shift: 0, a: 1},
-                ];
-
-                layers.forEach((L, idx) => {
-                    const grad = ctx.createLinearGradient(0, base - 10, 0, height);
-                    grad.addColorStop(0, rgb(top, L.alpha));
-                    grad.addColorStop(1, rgb(bottom, L.alpha));
-
+                const tracePath = (speed, phase) => {
                     ctx.beginPath();
-                    ctx.moveTo(0, height);
-                    for (let x = 0; x <= width; x += 2) {
-                        ctx.lineTo(
-                            x,
-                            surfaceY(x, base + L.shift, amp * L.a, st.t, L.layer, crit)
-                        );
-                    }
-                    ctx.lineTo(width, height);
+                    ctx.moveTo(0, waveY(0, speed, phase));
+                    for (let x = 2; x < w; x += 2) ctx.lineTo(x, waveY(x, speed, phase));
+                    ctx.lineTo(w, waveY(w, speed, phase));
+                };
+                const closePath = () => {
+                    ctx.lineTo(w, h);
+                    ctx.lineTo(0, h);
                     ctx.closePath();
-                    ctx.fillStyle = grad;
-                    ctx.fill();
+                };
 
-                    // surface highlight on the front layer
-                    if (idx === layers.length - 1) {
-                        ctx.beginPath();
-                        for (let x = 0; x <= width; x += 2) {
-                            const y = surfaceY(x, base, amp, st.t, 0, crit);
-                            x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-                        }
-                        ctx.lineWidth = 1.6;
-                        ctx.strokeStyle = `rgba(255,255,255,${0.55 + pulse * 0.2})`;
-                        ctx.stroke();
+                // back wave
+                tracePath(-1.3, 2.4);
+                closePath();
+                ctx.fillStyle = rgba(light, 0.3);
+                ctx.fill();
 
-                        // soft light band just under the surface
-                        ctx.save();
-                        ctx.clip(); // no-op safety if path empty
-                        ctx.restore();
-                    }
-                });
+                // front body
+                const body = ctx.createLinearGradient(0, base, 0, h);
+                body.addColorStop(0, rgba(mid, 0.95));
+                body.addColorStop(1, rgba(deep, 0.95));
+                tracePath(1.8, 0);
+                closePath();
+                ctx.fillStyle = body;
+                ctx.fill();
 
-                // underwater light shafts / depth shading
-                const depth = ctx.createLinearGradient(0, base, 0, height);
-                depth.addColorStop(0, "rgba(255,255,255,0.18)");
-                depth.addColorStop(0.35, "rgba(255,255,255,0)");
-                depth.addColorStop(1, "rgba(0,0,0,0.25)");
-                ctx.save();
-                ctx.beginPath();
-                ctx.moveTo(0, height);
-                for (let x = 0; x <= width; x += 2)
-                    ctx.lineTo(x, surfaceY(x, base, amp, st.t, 0, crit));
-                ctx.lineTo(width, height);
-                ctx.closePath();
-                ctx.clip();
-                ctx.fillStyle = depth;
-                ctx.fillRect(0, 0, width, height);
-
-                // bubbles (clipped to the liquid)
-                if (!reduceMotion) {
-                    st.bubbles.forEach((b) => {
-                        b.y -= b.v * dt * (crit ? 1.8 : 1);
-                        b.x += Math.sin(st.t * 2 + b.ph) * 0.15;
-                        const surf = surfaceY(b.x, base, amp, st.t, 0, crit);
-                        if (b.y < surf + 2) {
-                            b.y = height + Math.random() * 20;
-                            b.x = Math.random() * width;
-                        }
-                        ctx.beginPath();
-                        ctx.arc(b.x, b.y, b.r, 0, 6.283);
-                        ctx.fillStyle = "rgba(255,255,255,0.22)";
-                        ctx.fill();
-                        ctx.lineWidth = 0.6;
-                        ctx.strokeStyle = "rgba(255,255,255,0.5)";
-                        ctx.stroke();
-                    });
-                }
-                ctx.restore();
-
-                // critical glow at the surface
-                if (crit) {
+                // bubbles, only while charging
+                if (target.charging && !reduceMotion) {
                     ctx.save();
-                    const g = ctx.createLinearGradient(0, base - 28, 0, base + 6);
-                    g.addColorStop(0, "rgba(255,40,40,0)");
-                    g.addColorStop(1, `rgba(255,40,40,${0.25 + pulse * 0.3})`);
-                    ctx.fillStyle = g;
-                    ctx.fillRect(0, base - 28, width, 34);
+                    ctx.clip();
+                    sim.bubbles.forEach((b) => {
+                        b.y = (b.y + b.v * dt) % 1;
+                        const x = b.x * w + Math.sin(sim.t * 2 + b.phase) * 2;
+                        const y = h - b.y * (h - base);
+                        ctx.beginPath();
+                        ctx.arc(x, y, b.r, 0, Math.PI * 2);
+                        ctx.fillStyle = `rgba(255,255,255,${0.45 * (1 - b.y)})`;
+                        ctx.fill();
+                    });
                     ctx.restore();
                 }
+
+                // surface line
+                tracePath(1.8, 0);
+                ctx.lineWidth = 1.5;
+                ctx.strokeStyle = rgba(light, 0.95);
+                ctx.shadowColor = rgba(light, 0.8);
+                ctx.shadowBlur = 8;
+                ctx.stroke();
+                ctx.shadowBlur = 0;
             }
 
             raf = requestAnimationFrame(frame);
         };
 
         raf = requestAnimationFrame(frame);
-        return () => cancelAnimationFrame(raf);
-    }, [width, height]);
+        return () => {
+            cancelAnimationFrame(raf);
+            observer.disconnect();
+        };
+    }, []);
 
     return (
-        <Card
-            sx={{
-                position: "relative",
-                width,
-                height,
-                overflow: "hidden",
-                borderRadius: 3,
-                // border: 1,
-                background: "transparent",
-                // borderColor: critical ? "rgb(255 0 0 / 0.3)" : "rgb(20 40 20 / 0.1)",
-                transition: "border-color .4s",
-                boxShadow: critical ? "rgb(200 20 20) 0px 0px 26px 6px inset" : "rgb(40 40 40) 0px 0px 26px 6px inset",
-            }}
-            role="meter"
-            variant="elevated"
-            aria-label={title}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={value}
-        >
-            <canvas
-                ref={canvasRef}
-                style={{position: "absolute", inset: 0, width, height}}
-            />
-
-            {/* Threshold marker */}
-            {/*<Box*/}
-            {/*    sx={{*/}
-            {/*        position: "absolute",*/}
-            {/*        left: 0,*/}
-            {/*        right: 0,*/}
-            {/*        bottom: `${threshold}%`,*/}
-            {/*        borderTop: "1px dashed",*/}
-            {/*        borderColor: "error.main",*/}
-            {/*        opacity: 0.6,*/}
-            {/*        pointerEvents: "none",*/}
-            {/*    }}*/}
-            {/*/>*/}
-
-            {/* Top subtitle */}
-            {subtitleTop && (
-                <Chip
-                    size="small"
-                    noWrap
-                    label={subtitleTop}
-                    variant="outlined"
-                    color={subtitleTop.startsWith("DISCHARGE") ? "success" : "info"}
-                    sx={{
-                        position: "absolute",
-                        top: 6,
-                        left: 8,
-                        right: 8,
-                        textAlign: "center",
-                        fontSize: 11,
-                        // lineHeight: 1.3,
-                        color: "#fff",
-                        // textShadow: "0 1px 3px rgba(0,0,0,.5)",
-                        pointerEvents: "none",
-                    }}
-                >
-                </Chip>
-            )}
-
-            {/* Title overlay */}
-            <Box
-                sx={{
-                    position: "absolute",
-                    inset: "0 0 36px 0",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    pointerEvents: "none",
-                }}
-            >
-                <Typography
-                    variant="body2"
-                    sx={{fontWeight: 600, color: "#fff", textShadow: "0 1px 3px rgba(0,0,0,.5)", textAlign: "center"}}
-                >
-                    {title}
-                </Typography>
-                <Typography
-                    variant="h6"
-                    sx={{fontWeight: 700, lineHeight: 1.1, color: "#fff", textShadow: "0 1px 4px rgba(0,0,0,.55)"}}
-                >
-                    {Math.round(value)}%
-                </Typography>
-            </Box>
-
-            {/* Bottom subtitle (sits just above the footer) */}
-
-
-            {/* Footer */}
-            <Box
-                sx={{
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    padding: "4px",
-                    // height: 50,
-                    // py: 2.25,
-                    borderRadius: "0px 0px 12px 12px",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    boxShadow: "rgba(0,0,0,.3) 0px 0px 26px 6px",
-                    backgroundColor: "rgba(0,0,0,.2)",
-                    // backdropFilter: "blur(7px)",
-                }}
-            >
-                {totalWh && (
-                    <Typography
-                        noWrap
-                        sx={{
-                            textAlign: "center",
-                            fontSize: 8,
-                            lineHeight: 1.3,
-                            color: "#fff",
-                            textShadow: "0 1px 3px rgba(0,0,0,.5)",
-                            pointerEvents: "none",
-                        }}
-                    >
-                        Total (Wh): {totalWh}
-                    </Typography>
-                )}
-                {usedWh && (
-                    <Typography
-                        noWrap
-                        sx={{
-                            textAlign: "center",
-                            fontSize: 8,
-                            lineHeight: 1.3,
-                            color: "#fff",
-                            textShadow: "0 1px 3px rgba(0,0,0,.5)",
-                            pointerEvents: "none",
-                            marginBottom: "6px"
-                        }}
-                    >
-                        Used (Wh): {usedWh}
-                    </Typography>
-                )}
-                {subtitleBottom && (
-                    <Typography
-                        noWrap
-                        sx={{
-                            textAlign: "center",
-                            fontSize: 11,
-                            lineHeight: 1.3,
-                            color: "#fff",
-                            textShadow: "0 1px 3px rgba(0,0,0,.5)",
-                            pointerEvents: "none",
-                        }}
-                    >
-                        {subtitleBottom}
-                    </Typography>
-                )}
-                <Box style={{display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center"}}>
-                    {FooterComp}
-                </Box>
-            </Box>
-        </Card>
+        <canvas
+            ref={canvasRef}
+            style={{position: "absolute", inset: 0, width: "100%", height: "100%", display: "block"}}
+        />
     );
 }
 
-/* Usage (battery example):
- * <LiquidLevelCard
- *   level={72}
- *   threshold={20}
- *   title="Battery"
- *   subtitleTop="Discharging"
- *   subtitleBottom="Live 320 W"
- *   footerLeft="Today 1,240 Wh"
- *   footerRight="Updated 2 min ago"
- * />
- */
+// ─── Card ─────────────────────────────────────────────────────────────────────
+
+export default function LiquidLevelCard({
+                                            width = 140,
+                                            height = 210,
+                                            level = 50,
+                                            threshold = 20,
+                                            title = "",
+                                            subtitleTop = "",
+                                            subtitleBottom = "",
+                                            totalWh,
+                                            usedWh,
+                                            FooterComp,
+                                        }) {
+    const value = Math.min(100, Math.max(0, Number(level) || 0));
+    const charging = subtitleTop === "CHARGING";
+    const critical = !charging && value <= threshold;
+    const tone = charging ? "charging" : critical ? "critical" : "normal";
+    const accent = rgba(TONES[tone].light);
+    const statusText = subtitleTop
+        ? subtitleTop.charAt(0) + subtitleTop.slice(1).toLowerCase()
+        : "";
+
+    const stats = [
+        {label: "Total Wh", value: totalWh},
+        {label: "Used Wh", value: usedWh},
+    ].filter((s) => s.value !== undefined && s.value !== null && s.value !== "");
+
+    return (
+        <Card
+            elevation={0}
+            sx={{
+                width,
+                height,
+                boxSizing: "border-box",
+                display: "flex",
+                flexDirection: "column",
+                gap: "5px",
+                p: "8px",
+                borderRadius: "14px",
+                color: "#fff",
+                backgroundImage: "none",
+                backgroundColor: "rgba(255,255,255,0.035)",
+                border: "1px solid",
+                borderColor: critical ? "rgba(255,90,90,0.45)" : "rgba(255,255,255,0.09)",
+                transition: "border-color .4s",
+            }}
+        >
+            {/* Header */}
+            <Box sx={{textAlign: "center", minWidth: 0, flexShrink: 0}}>
+                <Typography noWrap title={title} sx={{fontSize: 11, fontWeight: 600, lineHeight: 1.3}}>
+                    {title}
+                </Typography>
+                {statusText && (
+                    <Box sx={{display: "flex", alignItems: "center", justifyContent: "center", gap: "4px"}}>
+                        <Box sx={{width: 5, height: 5, borderRadius: "50%", bgcolor: accent}}/>
+                        <Typography sx={{fontSize: 9, lineHeight: 1.4, color: accent}}>{statusText}</Typography>
+                    </Box>
+                )}
+            </Box>
+
+            {/* Battery terminal + tank */}
+            <Box sx={{flex: 1, minHeight: 0, display: "flex", flexDirection: "column", alignItems: "center"}}>
+                <Box sx={{width: 30, height: 4, borderRadius: "3px 3px 0 0", bgcolor: "rgba(255,255,255,0.22)"}}/>
+                <Box
+                    role="meter"
+                    aria-label={title || "Battery level"}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(value)}
+                    sx={{
+                        flex: 1,
+                        alignSelf: "stretch",
+                        minHeight: 0,
+                        p: "3px",
+                        borderRadius: "12px",
+                        border: "1.5px solid rgba(255,255,255,0.2)",
+                    }}
+                >
+                    <Box sx={{
+                        position: "relative",
+                        height: "100%",
+                        overflow: "hidden",
+                        borderRadius: "8px",
+                        bgcolor: "rgba(0,0,0,0.45)",
+                        // forces rounded clipping of the canvas in Safari
+                        isolation: "isolate",
+                    }}>
+                        <LiquidCanvas level={value} tone={tone} charging={charging}/>
+
+                        {/* Scale marks at 25 / 50 / 75 % */}
+                        {[25, 50, 75].map((mark) => (
+                            <Box key={mark} sx={{
+                                position: "absolute", right: 0, bottom: `${mark}%`,
+                                width: 7, height: "1px", bgcolor: "rgba(255,255,255,0.35)",
+                            }}/>
+                        ))}
+
+                        {/* Glass reflection */}
+                        <Box sx={{
+                            position: "absolute", top: 4, bottom: 4, left: 5, width: 6, borderRadius: 3,
+                            background: "linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.03))",
+                        }}/>
+
+                        {/* Reading */}
+                        <Box sx={{
+                            position: "absolute", inset: 0, display: "flex", flexDirection: "column",
+                            alignItems: "center", justifyContent: "center",
+                            textShadow: "0 1px 6px rgba(0,0,0,.75)",
+                        }}>
+                            <Box sx={{display: "flex", alignItems: "center"}}>
+                                {charging && <BoltIcon sx={{fontSize: 18, mr: "1px"}}/>}
+                                <Typography sx={{
+                                    fontSize: 26, fontWeight: 700, lineHeight: 1,
+                                    fontVariantNumeric: "tabular-nums",
+                                }}>
+                                    {Math.round(value)}
+                                    <Box component="span" sx={{fontSize: 13, fontWeight: 500, ml: "1px"}}>%</Box>
+                                </Typography>
+                            </Box>
+                            {subtitleBottom && (
+                                <Typography noWrap sx={{fontSize: 9, mt: "4px", opacity: 0.9}}>
+                                    {subtitleBottom}
+                                </Typography>
+                            )}
+                        </Box>
+                    </Box>
+                </Box>
+            </Box>
+
+            {/* Stats */}
+            {stats.length > 0 && (
+                <Box sx={{display: "flex", flexShrink: 0}}>
+                    {stats.map((s, i) => (
+                        <Box key={s.label} sx={{
+                            flex: 1, minWidth: 0, textAlign: "center",
+                            borderLeft: i ? "1px solid rgba(255,255,255,0.1)" : "none",
+                        }}>
+                            <Typography noWrap sx={{fontSize: 11, fontWeight: 600, lineHeight: 1.2}}>
+                                {formatStat(s.value)}
+                            </Typography>
+                            <Typography sx={{fontSize: 8, lineHeight: 1.2, color: "rgba(255,255,255,0.5)"}}>
+                                {s.label}
+                            </Typography>
+                        </Box>
+                    ))}
+                </Box>
+            )}
+
+            {FooterComp && (
+                <Box sx={{
+                    flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center",
+                    pt: "4px", borderTop: "1px solid rgba(255,255,255,0.08)",
+                    // keeps the label and value on one line in narrow cards
+                    "& .MuiTypography-root": {fontSize: 10, lineHeight: 1.4, whiteSpace: "nowrap"},
+                }}>
+                    {FooterComp}
+                </Box>
+            )}
+        </Card>
+    );
+}

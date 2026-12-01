@@ -13,12 +13,16 @@ import java.util.Map;
  * Node Exporter must be running on port 9100 of the host machine.
  * <p>
  * Supported boards:
- * - Radxa Cubie A7S (Allwinner A733): cpub/cpul_thermal_zone, gpu/ddr/skin zones
- * - Raspberry Pi 5: cpu-thermal zone, nvme_nvme0 hwmon, ADC board temp
+ * - Radxa Cubie A7S (Allwinner A733): cpub/cpul_thermal_zone, gpu/ddr/skin zones,
+ * NVMe temp from the textfile collector
+ * - Raspberry Pi 5: cpu-thermal zone, nvme hwmon, ADC board temp
  */
 @Slf4j
 @Component
 public class NodeExporterClient {
+
+    // Textfile NVMe metrics older than this are ignored
+    private static final long NVME_STALE_AFTER_SECONDS = 300;
 
     // In Docker: use host.docker.internal or host LAN IP
     // On host directly: use localhost
@@ -46,6 +50,9 @@ public class NodeExporterClient {
             long memAvailableBytes = 0;
             double cpuIdleTotal = 0;
             double cpuTotalTotal = 0;
+            Double nvmeHwmon = null;
+            Double nvmeTextfile = null;
+            Double nvmeFileMtime = null;
 
             for (String line : raw.split("\n")) {
                 if (line.startsWith("#")) continue;
@@ -77,9 +84,13 @@ public class NodeExporterClient {
                 }
 
                 // ── hwmon Temps ───────────────────────────────────────────────
-                // RPi5: NVMe temp exposed directly via hwmon
-                if (line.startsWith("node_hwmon_temp_celsius{chip=\"nvme_nvme0\",sensor=\"temp1\"")) {
-                    result.put("nvme_temp", String.format("%.1f", parseValue(line)));
+                // RPi5: NVMe composite temperature (temp1); first drive wins
+                if (nvmeHwmon == null && line.startsWith("node_hwmon_temp_celsius{")) {
+                    String chip = extractLabel(line, "chip");
+                    if (chip != null && chip.startsWith("nvme")
+                            && "temp1".equals(extractLabel(line, "sensor"))) {
+                        nvmeHwmon = parseValue(line);
+                    }
                 }
                 // RPi5: ADC/board temp
                 if (line.startsWith("node_hwmon_temp_celsius{chip=\"1000120000_pcie_1f000c8000_adc\"")) {
@@ -87,9 +98,14 @@ public class NodeExporterClient {
                 }
 
                 // ── NVMe SMART (from textfile collector script) ───────────────
-                if (line.startsWith("nvme_temperature_celsius ")) {
-                    // Only set if not already set by hwmon (RPi5 has it via hwmon)
-                    result.putIfAbsent("nvme_temp", String.format("%.0f", parseValue(line)));
+                if (line.startsWith("node_textfile_mtime_seconds{") && line.contains("nvme_smart.prom")) {
+                    nvmeFileMtime = parseValue(line);
+                }
+                if (nvmeTextfile == null
+                        && (line.startsWith("nvme_temperature_celsius ")
+                        || line.startsWith("nvme_temperature_celsius{"))) {
+                    double t = parseValue(line);
+                    nvmeTextfile = t > 200 ? t - 273.15 : t; // convert if actually Kelvin
                 }
                 if (line.startsWith("nvme_available_spare_percent ")) {
                     result.put("nvme_spare", (int) parseValue(line));
@@ -176,6 +192,23 @@ public class NodeExporterClient {
 
             // ── Post-processing ───────────────────────────────────────────────
 
+            // Drop textfile-based NVMe values if the file has stopped updating.
+            // Must run before nvme_temp is set, so a live hwmon reading is kept.
+            if (nvmeFileMtime != null) {
+                double ageSec = System.currentTimeMillis() / 1000.0 - nvmeFileMtime;
+                if (ageSec > NVME_STALE_AFTER_SECONDS) {
+                    log.warn("NodeExporterClient: NVMe textfile metrics are stale ({} s old)", (long) ageSec);
+                    result.keySet().removeIf(k -> k.startsWith("nvme_"));
+                    nvmeTextfile = null;
+                }
+            }
+
+            // NVMe temperature: prefer the live kernel reading over the textfile script
+            Double nvmeTemp = nvmeHwmon != null ? nvmeHwmon : nvmeTextfile;
+            if (nvmeTemp != null) {
+                result.put("nvme_temp", String.format("%.1f", nvmeTemp));
+            }
+
             // CPU frequency average across all cores
             if (cpuFreqCount > 0) {
                 result.put("cpuFreq", String.format("%.0f", (cpuFreqSum / cpuFreqCount) / 1_000_000));
@@ -196,7 +229,7 @@ public class NodeExporterClient {
                 result.put("diskUsed", formatBytes(usedBytes));
             }
 
-            // CPU usage percent
+            // CPU usage percent (average since boot)
             if (cpuTotalTotal > 0) {
                 double usagePct = 100.0 * (1.0 - cpuIdleTotal / cpuTotalTotal);
                 result.put("cpuUsagePercent", String.format("%.2f", usagePct));
