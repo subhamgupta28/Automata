@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from "react";
+import React, {useEffect, useId, useMemo, useRef, useState} from "react";
 import {Box, Card, Chip, Typography} from "@mui/material";
 import NotificationsIcon from "@mui/icons-material/Notifications";
 import GridViewIcon from "@mui/icons-material/GridView";
@@ -14,8 +14,18 @@ import {
     DeviceThermostat,
     ErrorOutline,
     Lightbulb,
+    Masks,
+    Place,
     SignalWifiStatusbarConnectedNoInternet4,
-    WarningAmberOutlined
+    Speed,
+    SwapVert,
+    TrendingDown,
+    TrendingFlat,
+    TrendingUp,
+    Update,
+    WarningAmberOutlined,
+    WaterDrop,
+    WbSunny,
 } from "@mui/icons-material";
 import AirIcon from '@mui/icons-material/Air';
 import Co2Icon from '@mui/icons-material/Co2';
@@ -37,6 +47,7 @@ import ShinyText from "../charts/ShinyText.jsx";
 import Tooltip from "@mui/material/Tooltip";
 import {useGeolocation} from "../../utils/useGeolocation.jsx";
 import {useLocationName} from "../../utils/useLocationName.jsx";
+
 // ─── Design tokens (unchanged) ────────────────────────────────────────────────
 export const C = {
     bg: "#111111",
@@ -51,7 +62,9 @@ export const C = {
     red: "#e53935",
 };
 
-const chipSx = {backgroundColor: C.card, color: C.text};
+// "#rrggbb" + alpha (0-1) → "#rrggbbaa"
+const withAlpha = (hex, a) =>
+    hex.length === 7 ? hex + Math.round(a * 255).toString(16).padStart(2, "0") : hex;
 
 const GREETINGS = {
     lateNight: [
@@ -108,61 +121,99 @@ function buildGreeting(hour, name) {
     return pool[Math.floor(Math.random() * pool.length)](name);
 }
 
-// ─── Summary sentence ─────────────────────────────────────────────────────────
-function buildMessage({time, weather, homeStats, live = {}, outdoor = null}) {
-    const parts = [];
+// ─── Derived metrics & thresholds ─────────────────────────────────────────────
+const STATUS = {
+    good: level => ({level: 0, color: C.green}),
+    mid: level => ({level: 1, color: C.yellow}),
+    bad: level => ({level: 2, color: C.red}),
+};
+const mk = (kind, label) => ({...STATUS[kind](), label});
 
-    // ── Outdoor weather ────────────────────────────────────────────────────
-    if (weather?.conditionLabel && weather?.temperature != null) {
-        parts.push(`it's ${weather.conditionLabel.toLowerCase()} outside at ${weather.temperature.toFixed(1)}°C`);
-    } else if (weather?.label && weather?.temp) {
-        parts.push(`the weather is ${weather.label.toLowerCase()} with ${weather.temp}`);
+/** Magnus-formula dew point (°C) */
+function dewPoint(tempC, rh) {
+    const temp = Number(tempC);
+    const humidity = Number(rh);
+
+    if (
+        !Number.isFinite(temp) ||
+        !Number.isFinite(humidity) ||
+        humidity <= 0 ||
+        humidity > 100
+    ) {
+        return null;
     }
 
-    // ── Indoor air quality ─────────────────────────────────────────────────
-    if (live.temp != null && live.humid != null) {
-        parts.push(`${live.temp}°C inside at ${live.humid}% humidity`);
-    } else if (live.temp != null) {
-        parts.push(`${live.temp}°C inside`);
-    }
+    const a = 17.62;
+    const b = 243.12;
 
-    if (live.co2 != null) {
-        const co2Label =
-            live.co2 < 800 ? "fresh" :
-                live.co2 < 1200 ? "moderate" :
-                    live.co2 < 2000 ? "stuffy" : "poor";
-        parts.push(`air quality ${co2Label} (CO₂ ${live.co2} ppm)`);
-    }
+    const g =
+        Math.log(humidity / 100) +
+        (a * temp) / (b + temp);
 
-    if (live.aqi != null) {
-        const aqiLabel =
-            live.aqi <= 50 ? "good" :
-                live.aqi <= 100 ? "moderate" :
-                    live.aqi <= 150 ? "unhealthy for sensitive groups" : "unhealthy";
-        parts.push(`AQI ${live.aqi} — ${aqiLabel}`);
-    }
+    return (b * g) / (a - g);
+}
 
-    // ── Home state ─────────────────────────────────────────────────────────
-    // if (homeStats?.lightsOn != null) {
-    //     parts.push(`${homeStats.lightsOn === 1 ? "1 light" : `${homeStats.lightsOn} lights`} on`);
-    // }
-    // if (homeStats?.windowsOpen != null && homeStats.windowsOpen > 0) {
-    //     parts.push(`${homeStats.windowsOpen} window${homeStats.windowsOpen !== 1 ? "s" : ""} open`);
-    // }
-    // if (homeStats?.security) {
-    //     parts.push(`security ${homeStats.security.toLowerCase()}`);
-    // }
-    // if (homeStats?.doorLocked != null) {
-    //     parts.push(`door ${homeStats.doorLocked ? "locked" : "unlocked"}`);
-    // }
-    // if (homeStats?.occupancy != null && homeStats.occupancy > 0) {
-    //     parts.push(`${homeStats.occupancy} ${homeStats.occupancy === 1 ? "person" : "people"} home`);
-    // }
+function dewComfort(dp) {
+    if (dp == null) return null;
+    if (dp < 10) return mk("good", "Dry");
+    if (dp < 16) return mk("good", "Comfortable");
+    if (dp < 20) return mk("mid", "Sticky");
+    return mk("bad", "Oppressive");
+}
 
-    const timeStr = time ?? new Date().toTimeString().slice(0, 5);
-    return parts.length > 0
-        ? `It's ${timeStr} — ${parts.join(", ")}.`
-        : `It's ${timeStr}.`;
+const statusFns = {
+    temp: v => v == null ? null : v < 18 ? mk("mid", "Cool") : v <= 27 ? mk("good", "Comfy") : v <= 30 ? mk("mid", "Warm") : mk("bad", "Hot"),
+    humid: v => v == null ? null : v < 30 ? mk("mid", "Dry") : v <= 60 ? mk("good", "Ideal") : v <= 70 ? mk("mid", "Humid") : mk("bad", "Damp"),
+    aqi: v => v == null ? null : v <= 50 ? mk("good", "Good") : v <= 100 ? mk("mid", "Moderate") : mk("bad", "Unhealthy"),
+    co2: v => v == null ? null : v < 800 ? mk("good", "Fresh") : v < 1200 ? mk("mid", "Okay") : mk("bad", "Stuffy"),
+    eCo2: v => v == null ? null : v < 800 ? mk("good", "Fresh") : v < 1200 ? mk("mid", "Okay") : mk("bad", "Stuffy"),
+    ch2o: v => v == null ? null : v <= 80 ? mk("good", "Safe") : v <= 160 ? mk("mid", "Elevated") : mk("bad", "High"),
+    tvoc: v => v == null ? null : v <= 0.5 ? mk("good", "Low") : v <= 1 ? mk("mid", "Elevated") : mk("bad", "High"),
+    lux: v => v == null ? null : v < 10 ? {level: 0, color: C.muted, label: "Dark"} : v < 150 ? {
+        level: 0,
+        color: C.muted,
+        label: "Dim"
+    } : v < 1000 ? {level: 0, color: C.yellow, label: "Bright"} : {level: 0, color: C.yellow, label: "Very bright"},
+};
+
+/** Worst-of status across the air-quality sensors */
+function overallAir(live) {
+    const checks = ["aqi", "co2", "tvoc", "ch2o"]
+        .map(k => statusFns[k](live[k]))
+        .filter(Boolean);
+    if (!checks.length) return null;
+    const worst = checks.reduce((a, b) => (b.level > a.level ? b : a));
+    return worst.level === 0 ? mk("good", "Air is clean")
+        : worst.level === 1 ? mk("mid", "Air is fair")
+            : mk("bad", "Air needs attention");
+}
+
+/** Trend between first and last sample in the rolling window */
+function trendOf(history = []) {
+    if (history.length < 5) return null;
+    const first = history[0], last = history[history.length - 1];
+    const base = Math.abs(first) || 1;
+    const delta = (last - first) / base;
+    if (Math.abs(delta) < 0.02) return "flat";
+    return delta > 0 ? "up" : "down";
+}
+
+function useNow(intervalMs = 15000) {
+    const [now, setNow] = useState(Date.now());
+    useEffect(() => {
+        const t = setInterval(() => setNow(Date.now()), intervalMs);
+        return () => clearInterval(t);
+    }, [intervalMs]);
+    return now;
+}
+
+function agoLabel(ts, now) {
+    if (!ts) return "waiting…";
+    const s = Math.max(0, Math.round((now - ts) / 1000));
+    if (s < 10) return "just now";
+    if (s < 60) return `${s}s ago`;
+    const m = Math.floor(s / 60);
+    return m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`;
 }
 
 // ─── Automation Pill ──────────────────────────────────────────────────────────
@@ -177,8 +228,8 @@ function AutomationPill({icon, value, label, color, tooltip}) {
                     px: 1,
                     py: 0.4,
                     borderRadius: "999px",
-                    backgroundColor: C.card,
-                    border: `1px solid ${C.border}`,
+                    backgroundColor: withAlpha(color, 0.1),
+                    border: `1px solid ${withAlpha(color, 0.35)}`,
                     cursor: "default",
                     fontSize: 14,
                     lineHeight: 1,
@@ -191,9 +242,11 @@ function AutomationPill({icon, value, label, color, tooltip}) {
                 <Typography sx={{fontSize: 14, fontWeight: 700, color}}>
                     {value}
                 </Typography>
-                <Typography sx={{fontSize: 14, color: C.muted}}>
-                    {label}
-                </Typography>
+                {label && (
+                    <Typography sx={{fontSize: 14, color: C.muted}}>
+                        {label}
+                    </Typography>
+                )}
             </Box>
         </Tooltip>
     );
@@ -333,7 +386,7 @@ function getWeatherIconFile(conditionLabel = "", isNight = false) {
 }
 
 // ─── Inline weather widget ────────────────────────────────────────────────────
-function WeatherInline({weather, live, hour, iconBasePath = "/icons/weather/"}) {
+function WeatherInline({weather, live, hour, iconBasePath = "/icons/weather/", feelsLike}) {
     const isNight = hour < 6 || hour >= 21;
 
     const conditionLabel =
@@ -355,33 +408,37 @@ function WeatherInline({weather, live, hour, iconBasePath = "/icons/weather/"}) 
     const iconSrc = `${iconBasePath}${iconFile}`;
 
     return (
-        <Box
-            sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 0.75,
-                mt: 0.5,
-            }}
-        >
+        <Box sx={{display: "flex", alignItems: "center", gap: 0.75, mt: 0.5}}>
             <Box
                 component="img"
                 src={iconSrc}
                 alt={conditionLabel ?? "weather"}
-                sx={{width: 100, flexShrink: 0, scale: 1.5}}
+                sx={{
+                    width: 100,
+                    flexShrink: 0,
+                    scale: 1.5,
+                    filter: "drop-shadow(0 4px 14px rgba(245,200,66,0.18))",
+                }}
             />
             <Box>
                 {temperature != null && (
-                    <Typography sx={{fontSize: 36, fontWeight: 700, lineHeight: 1, color: C.text}}>
-                        {typeof temperature === "number" ? temperature.toFixed(1) : temperature}°C
+                    <Typography
+                        sx={{fontSize: 40, fontWeight: 700, lineHeight: 1, color: C.text, letterSpacing: "-0.02em"}}>
+                        {typeof temperature === "number" ? temperature.toFixed(1) : temperature}
+                        <Box component="span" sx={{fontSize: 22, color: C.muted, fontWeight: 400, ml: 0.3}}>°C</Box>
                     </Typography>
                 )}
                 {conditionLabel && (
-                    <Typography sx={{fontSize: 18, color: C.muted, lineHeight: 1.2}}>
+                    <Typography sx={{fontSize: 18, color: C.muted, lineHeight: 1.25}}>
                         {conditionLabel}
                     </Typography>
                 )}
+                {feelsLike != null && (
+                    <Typography sx={{fontSize: 13, color: C.dim, lineHeight: 1.3}}>
+                        Feels like {Math.round(feelsLike)}°
+                    </Typography>
+                )}
             </Box>
-
         </Box>
     );
 }
@@ -402,50 +459,79 @@ function getForecastIcon(conditionLabel = "") {
 
 function ForecastStrip({days = []}) {
     if (!days.length) return null;
+    // Range bar scale across the whole strip
+    const lo = Math.min(...days.map(d => d.tempMin));
+    const hi = Math.max(...days.map(d => d.tempMax));
+    const span = hi - lo || 1;
+    const todayStr = dayjs().format("YYYY-MM-DD");
+
     return (
         <Box sx={{display: "flex", gap: 0.8}}>
             {days.map((d, i) => {
-                const dayName = DAY_NAMES[new Date(d.date).getDay()];
+                const dateObj = new Date(d.date);
+                const isToday = dayjs(d.date).format("YYYY-MM-DD") === todayStr;
+                const dayName = isToday ? "Today" : DAY_NAMES[dateObj.getDay()];
+                const left = ((d.tempMin - lo) / span) * 100;
+                const width = Math.max(((d.tempMax - d.tempMin) / span) * 100, 8);
+                const rain = d.precipitationProbability ?? d.precipProb ?? d.rainChance ?? null;
                 return (
                     <Box
                         key={i}
                         sx={{
                             display: "flex",
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 1.5,
-                            px: 1.8,
-                            py: 0.8,
-                            borderRadius: "10px",
+                            flexDirection: "column",
+                            gap: 0.6,
+                            px: 1.6,
+                            py: 0.9,
+                            borderRadius: "12px",
+                            border: `1px solid ${isToday ? withAlpha(C.yellow, 0.35) : C.border}`,
                             boxShadow: "rgb(30 30 30) 0px 0px 16px 6px inset",
-                            // backgroundColor: C.card,
-                            // border: `1px solid ${C.border}`,
-                            minWidth: 52,
+                            minWidth: 96,
                         }}
                     >
-                        <Typography sx={{fontSize: 28, lineHeight: 1}}>
-                            {getForecastIcon(d.conditionLabel)}
-                        </Typography>
-                        <Box>
-                            <Typography sx={{
-                                fontSize: 14,
-                                color: C.muted,
-                                fontWeight: 600,
-                                letterSpacing: "0.05em",
-                                textTransform: "uppercase"
-                            }}>
-                                {dayName}
+                        <Box sx={{display: "flex", alignItems: "center", gap: 1.2}}>
+                            <Typography sx={{fontSize: 26, lineHeight: 1}}>
+                                {getForecastIcon(d.conditionLabel)}
                             </Typography>
-                            <Box style={{display: 'flex', flexDirection: 'row', gap: "10px"}}>
-                                <Typography sx={{fontSize: 18, fontWeight: 200, color: C.text}}>
-                                    {Math.round(d.tempMax)}°
+                            <Box>
+                                <Typography sx={{
+                                    fontSize: 12,
+                                    color: isToday ? C.yellow : C.muted,
+                                    fontWeight: 700,
+                                    letterSpacing: "0.08em",
+                                    textTransform: "uppercase",
+                                    lineHeight: 1.2,
+                                }}>
+                                    {dayName}
                                 </Typography>
-                                <Typography sx={{fontSize: 14, color: C.dim}}>
-                                    {Math.round(d.tempMin)}°
-                                </Typography>
+                                <Box sx={{display: "flex", gap: "8px", alignItems: "baseline"}}>
+                                    <Typography sx={{fontSize: 17, fontWeight: 500, color: C.text}}>
+                                        {Math.round(d.tempMax)}°
+                                    </Typography>
+                                    <Typography sx={{fontSize: 13, color: C.dim}}>
+                                        {Math.round(d.tempMin)}°
+                                    </Typography>
+                                </Box>
                             </Box>
                         </Box>
-
+                        {/* temperature range bar */}
+                        <Box sx={{position: "relative", height: 4, borderRadius: 2, backgroundColor: C.border}}>
+                            <Box sx={{
+                                position: "absolute",
+                                left: `${left}%`,
+                                width: `${width}%`,
+                                top: 0,
+                                bottom: 0,
+                                borderRadius: 2,
+                                background: `linear-gradient(90deg, #5ab4d6, ${C.yellow})`,
+                            }}/>
+                        </Box>
+                        {rain != null && (
+                            <Box sx={{display: "flex", alignItems: "center", gap: 0.4}}>
+                                <WaterDrop sx={{fontSize: 11, color: "#60a5fa"}}/>
+                                <Typography sx={{fontSize: 11, color: C.muted}}>{Math.round(rain)}%</Typography>
+                            </Box>
+                        )}
                     </Box>
                 );
             })}
@@ -453,7 +539,124 @@ function ForecastStrip({days = []}) {
     );
 }
 
-// ─── TopBar — UI unchanged ────────────────────────────────────────────────────
+// ─── Insights row (derived data points) ───────────────────────────────────────
+function InsightPill({icon, label, value, color = C.muted, tooltip}) {
+    return (
+        <Tooltip title={tooltip ?? ""} placement="top" arrow>
+            <Box
+                sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.7,
+                    px: 1.2,
+                    py: 0.55,
+                    borderRadius: "999px",
+                    backgroundColor: color === C.muted ? "rgb(255 255 255 / 0.02)" : withAlpha(color, 0.1),
+                    border: `1px solid ${color === C.muted ? C.border : withAlpha(color, 0.35)}`,
+                    whiteSpace: "nowrap",
+                    userSelect: "none",
+                    cursor: "default",
+                }}
+            >
+                <Box sx={{display: "flex", alignItems: "center", color}}>{icon}</Box>
+                {label && <Typography sx={{fontSize: 13, color: C.muted, lineHeight: 1}}>{label}</Typography>}
+                <Typography
+                    sx={{fontSize: 13, fontWeight: 600, color: color === C.muted ? C.text : color, lineHeight: 1}}>
+                    {value}
+                </Typography>
+            </Box>
+        </Tooltip>
+    );
+}
+
+function InsightsRow({live, outdoor, locationName, lastUpdated, now}) {
+    const air = overallAir(live);
+    const dp = dewPoint(live.temp, live.humid);
+    const dpStatus = dewComfort(dp);
+    const outTemp = outdoor?.temperature;
+    const diff = live.temp != null && outTemp != null ? live.temp - outTemp : null;
+
+    const outHumid = outdoor?.humidity ?? outdoor?.relativeHumidity ?? null;
+    const wind = outdoor?.windSpeed ?? outdoor?.windspeed ?? null;
+    const uv = outdoor?.uvIndex ?? outdoor?.uv ?? null;
+    const pressure = outdoor?.pressure ?? outdoor?.surfacePressure ?? null;
+    const uvColor = uv == null ? C.muted : uv < 3 ? C.green : uv < 6 ? C.yellow : C.red;
+
+    return (
+        <Box sx={{display: "flex", flexWrap: "wrap", gap: 0.8, px: 1.0, pt: 1.2, pb: 0.4, alignItems: "center"}}>
+            {air && (
+                <InsightPill
+                    icon={<Masks sx={{fontSize: 16}}/>}
+                    value={air.label}
+                    color={air.color}
+                    tooltip="Worst reading across AQI, CO₂, TVOC and CH₂O"
+                />
+            )}
+            {dp != null && (
+                <InsightPill
+                    icon={<WaterDrop sx={{fontSize: 16}}/>}
+                    label="Dew point"
+                    value={`${dp.toFixed(1)}°C · ${dpStatus.label}`}
+                    color={dpStatus.color}
+                    tooltip="Calculated from indoor temperature and humidity"
+                />
+            )}
+            {diff != null && (
+                <InsightPill
+                    icon={<SwapVert sx={{fontSize: 16}}/>}
+                    label="Inside vs outside"
+                    value={`${diff > 0 ? "+" : ""}${diff.toFixed(1)}°C`}
+                    tooltip="Indoor temperature minus outdoor temperature"
+                />
+            )}
+            {outHumid != null && (
+                <InsightPill
+                    icon={<OpacityIcon sx={{fontSize: 16}}/>}
+                    label="Outside humidity"
+                    value={`${Math.round(outHumid)}%`}
+                />
+            )}
+            {wind != null && (
+                <InsightPill
+                    icon={<AirIcon sx={{fontSize: 16}}/>}
+                    label="Wind"
+                    value={`${Math.round(wind)} km/h`}
+                />
+            )}
+            {uv != null && (
+                <InsightPill
+                    icon={<WbSunny sx={{fontSize: 16}}/>}
+                    label="UV"
+                    value={Number(uv).toFixed(1)}
+                    color={uvColor}
+                />
+            )}
+            {pressure != null && (
+                <InsightPill
+                    icon={<Speed sx={{fontSize: 16}}/>}
+                    label="Pressure"
+                    value={`${Math.round(pressure)} hPa`}
+                />
+            )}
+            {live.outTemp != null && (
+                <InsightPill
+                    icon={<DeviceThermostat sx={{fontSize: 16}}/>}
+                    label="Outdoor sensor"
+                    value={`${live.outTemp}°C${live.outHumid != null ? ` · ${live.outHumid}%` : ""}`}
+                    tooltip="Secondary device reading"
+                />
+            )}
+            <Box sx={{flex: 1}}/>
+            <InsightPill
+                icon={<Update sx={{fontSize: 16}}/>}
+                value={agoLabel(lastUpdated, now)}
+                tooltip="Last sensor update"
+            />
+        </Box>
+    );
+}
+
+// ─── TopBar ───────────────────────────────────────────────────────────────────
 export function TopBar({
                            alertMessage,
                            userName = "",
@@ -471,13 +674,12 @@ export function TopBar({
                            location = "Home",
                            live, outdoor,
                            automationSummary,
-                           weatherIconBasePath = "/icons/weather/",   // ← new prop; adjust to your asset path
+                           weatherIconBasePath = "/icons/weather/",
                            forecast = [],
                            locationName,
                        }) {
     const hour = time ? parseInt(time.split(":")[0], 10) : new Date().getHours();
     const greeting = useMemo(() => buildGreeting(hour, userName), [hour, userName]);
-    const message = buildMessage({time, weather, homeStats, alarm, live, outdoor});
     const chips = chipsProp ?? buildChips({
         notifications, scenes, alarm, location,
         windowsOpen: homeStats?.windowsOpen,
@@ -487,10 +689,10 @@ export function TopBar({
     const alert = weather?.todayAlert ?? null;
     const [alertMsg, setAlertMsg] = useState("");
     useEffect(() => {
-        if (alertMessage.severity) {
+        if (alertMessage?.severity) {
             setAlertMsg(alertMessage.message);
         }
-    }, [alertMessage])
+    }, [alertMessage]);
     const ALERT_COLORS = {
         thunderstorm: "#f59e0b",
         "rain showers": "#60a5fa",
@@ -502,6 +704,8 @@ export function TopBar({
     const alertColor = alert
         ? Object.entries(ALERT_COLORS).find(([k]) => alert.toLowerCase().includes(k))?.[1] ?? "#8a8a8e"
         : null;
+    const feelsLike = outdoor?.apparentTemperature ?? outdoor?.feelsLike ?? null;
+
     return (
         <Box sx={{display: "flex", justifyContent: "space-between", alignItems: "flex-start", px: 1.5}}>
 
@@ -524,47 +728,32 @@ export function TopBar({
                     />
                 </Typography>
 
-                {/* Row 2 — Weather icon + message side by side */}
+                {/* Row 2 — Weather + location + forecast */}
                 <Box sx={{display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap"}}>
                     <WeatherInline
                         weather={weather}
                         live={live}
                         hour={hour}
                         iconBasePath={weatherIconBasePath}
+                        feelsLike={feelsLike}
                     />
-                    <Box sx={{width: "1px", height: 46, backgroundColor: C.muted, flexShrink: 0}}/>
-                    <Typography
-                        variant="title"
-                        sx={{color: C.muted, fontSize: 12, lineHeight: 1.4, maxWidth: 40}}
-                    >
-                        {locationName}
-                    </Typography>
+                    <Box sx={{width: "1px", height: 56, backgroundColor: C.border, flexShrink: 0}}/>
+                    <Box sx={{display: "flex", alignItems: "center", gap: 0.5, maxWidth: 140}}>
+                        <Place sx={{fontSize: 16, color: C.muted, flexShrink: 0}}/>
+                        <Typography sx={{color: C.muted, fontSize: 13, lineHeight: 1.3}}>
+                            {locationName || location}
+                        </Typography>
+                    </Box>
                     {forecast?.length > 0 && (
                         <>
-                            <Box sx={{width: "1px", height: 46, backgroundColor: C.muted, flexShrink: 0}}/>
+                            <Box sx={{width: "1px", height: 56, backgroundColor: C.border, flexShrink: 0}}/>
                             <ForecastStrip days={forecast}/>
                         </>
                     )}
-                    {/* Thin divider */}
-                    {/*<Box sx={{width: "1px", height: 46, backgroundColor: C.muted, flexShrink: 0}}/>*/}
-
-                    {/*<Typography*/}
-                    {/*    variant="title"*/}
-                    {/*    sx={{color: C.muted, fontSize: 12, lineHeight: 1.4, maxWidth: 400}}*/}
-                    {/*>*/}
-                    {/*    {message}*/}
-                    {/*</Typography>*/}
                 </Box>
-
-                {/*/!* Alarm line (unchanged) *!/*/}
-                {/*{alarm && (*/}
-                {/*    <Typography variant="body" sx={{color: C.muted, mt: 0.5}}>*/}
-                {/*        Your alarm is set to {alarm}.*/}
-                {/*    </Typography>*/}
-                {/*)}*/}
             </Box>
 
-            {/* ── Right column (avatar + automation pills — unchanged) ── */}
+            {/* ── Right column (automation pills + alerts) ── */}
             <Box sx={{display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 1, width: "25%"}}>
                 {(chips.length > 0 || automationSummary) && (
                     <Box sx={{display: "flex", gap: 0.8, flexWrap: "wrap", justifyContent: "flex-end"}}>
@@ -572,80 +761,70 @@ export function TopBar({
                     </Box>
                 )}
                 {alert && (
-                    <Chip variant="outlined" label={"⚠ " + alert} sx={{
-                        fontSize: 14,
-                        color: alertColor,
-                        ml: 3.4,
-                        fontWeight: 500,
-                        letterSpacing: "0.01em",
-                    }}>
-
-                    </Chip>
+                    <Chip
+                        variant="outlined"
+                        label={"⚠ " + alert}
+                        sx={{
+                            fontSize: 14,
+                            color: alertColor,
+                            borderColor: withAlpha(alertColor ?? "#8a8a8e", 0.5),
+                            fontWeight: 500,
+                            letterSpacing: "0.01em",
+                        }}
+                    />
                 )}
-                <Box sx={{display: "flex", alignItems: "center", gap: 1}}>
-                    <Chip label={alertMsg}/>
-                    {/*<Avatar sx={{*/}
-                    {/*    width: 32,*/}
-                    {/*    height: 32,*/}
-                    {/*    backgroundColor: avatarColor,*/}
-                    {/*    color: "#111",*/}
-                    {/*    fontSize: 14,*/}
-                    {/*    fontWeight: 700*/}
-                    {/*}}>*/}
-                    {/*    {avatarLetter ?? userName?.[0] ?? "?"}*/}
-                    {/*</Avatar>*/}
-                    {/*<Box sx={{textAlign: "right"}}>*/}
-                    {/*    <Typography sx={{fontSize: 13, fontWeight: 600}}>{userName}</Typography>*/}
-                    {/*    <Typography sx={{fontSize: 11, color: C.muted}}>{userRoom}</Typography>*/}
-                    {/*</Box>*/}
-                </Box>
+                {alertMsg && (
+                    <Box sx={{display: "flex", alignItems: "center", gap: 1}}>
+                        <Chip label={alertMsg}/>
+                    </Box>
+                )}
             </Box>
         </Box>
     );
 }
 
-// ─── StatsRow — UI unchanged ──────────────────────────────────────────────────
-// Minimal SVG sparkline — no deps needed
+// ─── Sparkline ────────────────────────────────────────────────────────────────
 function Sparkline({data = [], color = "#a0a0a0", height = 18}) {
+    const uid = useId().replace(/:/g, "");
     if (!data || data.length < 2) return null;
 
     const min = Math.min(...data);
     const max = Math.max(...data);
     const range = max - min || 1;
 
-    const W = 100; // viewBox units — SVG scales to fill container
+    const W = 100;
     const H = height;
+    const pad = 3; // keep the stroke away from the edges
 
     const points = data.map((v, i) => {
         const x = (i / (data.length - 1)) * W;
-        const y = H - ((v - min) / range) * H;
-        return `${x},${y}`;
+        const y = pad + (H - pad * 2) - ((v - min) / range) * (H - pad * 2);
+        return [x, y];
     });
 
-    const polyline = points.join(" ");
-
+    const polyline = points.map(p => p.join(",")).join(" ");
     const areaPath = [
-        `M ${points[0]}`,
-        ...points.slice(1).map(p => `L ${p}`),
+        `M ${points[0].join(",")}`,
+        ...points.slice(1).map(p => `L ${p.join(",")}`),
         `L ${W},${H}`,
         `L 0,${H}`,
         "Z",
     ].join(" ");
-
-    const gradientId = `spark-${color.replace("#", "")}-${data.length}`;
+    const last = points[points.length - 1];
+    const gradientId = `spark-${uid}`;
 
     return (
         <svg
             width="100%"
             height={H}
             viewBox={`0 0 ${W} ${H}`}
-            preserveAspectRatio="none"   // ← stretches horizontally to fill
-            style={{display: "block", overflow: "hidden", borderRadius: "0px 0px 6px 6px"}}
+            preserveAspectRatio="none"
+            style={{display: "block", overflow: "hidden", borderRadius: "0px 0px 10px 10px"}}
         >
             <defs>
                 <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor={color} stopOpacity="0.45"/>
-                    <stop offset="100%" stopColor={color} stopOpacity="0.03"/>
+                    <stop offset="100%" stopColor={color} stopOpacity="0.02"/>
                 </linearGradient>
             </defs>
             <path d={areaPath} fill={`url(#${gradientId})`}/>
@@ -656,59 +835,126 @@ function Sparkline({data = [], color = "#a0a0a0", height = 18}) {
                 strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
             />
+            <circle cx={last[0]} cy={last[1]} r="1.6" fill={color} vectorEffect="non-scaling-stroke"/>
         </svg>
     );
 }
 
-export function StatsRow({items}) {
-    return (
-        <Box sx={{display: "flex", alignItems: "center", gap: 1, px: 1.0, py: 0.5, overflowX: "auto"}}>
-            {items.map((s, i) => (
-                <Box
-                    key={i}
-                    sx={{
-                        display: "flex",
-                        flexDirection: "column",
-                        paddingTop: "6px",
-                        borderRadius: "12px",
-                        // minWidth: "160px",
-                        boxShadow: "rgb(30 30 30) 0px 0px 20px 4px inset",
-                        // backdropFilter: "blur(2px)",
-                        // border: `1px solid ${C.border}`,
-                    }}
-                >
-                    {/* Top row: icon + label + value */}
-                    <Box sx={{
-                        display: "flex", alignItems: "center", gap: 1, whiteSpace: "nowrap",
-                        padding: "6px 24px 0px 16px",
-                    }}>
-                        <Box sx={{color: C.muted}}>{s.icon}</Box>
-                        <Box>
-                            <Typography sx={{color: C.muted, lineHeight: 1, fontSize: "1rem"}}>
-                                {s.label}
-                            </Typography>
-                            <Typography variant="subtitle1" sx={{fontWeight: 600}}>
-                                {s.value}
-                            </Typography>
-                        </Box>
+// ─── StatsRow ─────────────────────────────────────────────────────────────────
+const TREND_ICON = {
+    up: <TrendingUp sx={{fontSize: 15}}/>,
+    down: <TrendingDown sx={{fontSize: 15}}/>,
+    flat: <TrendingFlat sx={{fontSize: 15}}/>,
+};
+
+function StatTile({s}) {
+    const hasSpark = s.history && s.history.length >= 5;
+    const trend = hasSpark ? trendOf(s.history) : null;
+    const min = hasSpark ? Math.min(...s.history) : null;
+    const max = hasSpark ? Math.max(...s.history) : null;
+    const avg = hasSpark ? s.history.reduce((a, b) => a + b, 0) / s.history.length : null;
+    const fmtN = n => (Math.abs(n) >= 100 ? Math.round(n) : Number(n.toFixed(1)));
+    const accent = s.status?.color ?? s.sparkColor ?? C.muted;
+
+    const tile = (
+        <Box
+            sx={{
+                position: "relative",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "space-between",
+                borderRadius: "12px",
+                overflow: "hidden",
+                backgroundColor: "rgb(255 255 255 / 0.02)",
+                border: `1px solid ${C.border}`,
+                transition: "border-color .2s ease, transform .2s ease",
+                // "&:hover": {borderColor: withAlpha(accent, 0.6), transform: "translateY(-1px)"},
+                // thin accent bar on the left edge
+                // "&::before": {
+                //     content: '""',
+                //     position: "absolute",
+                //     left: 0, top: 10, bottom: 10, width: 3,
+                //     borderRadius: "0 3px 3px 0",
+                //     backgroundColor: accent,
+                //     opacity: s.status ? 0.9 : 0.35,
+                // },
+            }}
+        >
+            <Box sx={{px: 1.5, pt: 1.1, pb: 0.8}}>
+                {/* label + status */}
+                <Box sx={{display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1}}>
+                    <Box sx={{display: "flex", alignItems: "center", gap: 0.6, minWidth: 0}}>
+                        {s.icon && React.cloneElement(s.icon, {sx: {fontSize: 16, color: s.iconColor ?? C.muted}})}
+                        <Typography sx={{color: C.muted, lineHeight: 1, fontSize: 13, whiteSpace: "nowrap"}}>
+                            {s.label}
+                        </Typography>
                     </Box>
-
-                    {/* Sparkline */}
-                    {s.history && s.history.length >= 10 && (
-                        <Box style={{
-                            borderRadius: "12px",
+                    {s.status && (
+                        <Box sx={{
+                            display: "flex", alignItems: "center", gap: 0.5,
+                            px: 0.8, py: 0.25, borderRadius: "999px",
+                            backgroundColor: withAlpha(s.status.color, 0.12),
                         }}>
-
-                            <Sparkline
-                                data={s.history}
-                                color={s.sparkColor ?? C.muted}
-                                height={26}
-                            />
+                            <Box sx={{width: 6, height: 6, borderRadius: "50%", backgroundColor: s.status.color}}/>
+                            <Typography sx={{fontSize: 11, fontWeight: 600, color: s.status.color, lineHeight: 1}}>
+                                {s.status.label}
+                            </Typography>
                         </Box>
                     )}
                 </Box>
-            ))}
+
+                {/* value + trend */}
+                <Box sx={{display: "flex", alignItems: "baseline", justifyContent: "space-between", mt: 0.9}}>
+                    <Box sx={{display: "flex", alignItems: "baseline", gap: 0.5}}>
+                        <Typography sx={{fontSize: 26, fontWeight: 600, lineHeight: 1, letterSpacing: "-0.01em"}}>
+                            {s.value}
+                        </Typography>
+                        {s.unit && (
+                            <Typography sx={{fontSize: 12, color: C.muted, lineHeight: 1}}>{s.unit}</Typography>
+                        )}
+                    </Box>
+                    {trend && (
+                        <Box sx={{display: "flex", alignItems: "center", color: C.muted}}>
+                            {TREND_ICON[trend]}
+                        </Box>
+                    )}
+                </Box>
+
+                {/* min / avg / max */}
+                {/*{hasSpark && (*/}
+                {/*    <Box sx={{display: "flex", gap: 1.2, mt: 0.8}}>*/}
+                {/*        {[["min", min], ["avg", avg], ["max", max]].map(([k, v]) => (*/}
+                {/*            <Typography key={k} sx={{fontSize: 11, color: C.dim, lineHeight: 1}}>*/}
+                {/*                {k} <Box component="span" sx={{color: C.muted}}>{fmtN(v)}</Box>*/}
+                {/*            </Typography>*/}
+                {/*        ))}*/}
+                {/*    </Box>*/}
+                {/*)}*/}
+            </Box>
+
+            {hasSpark && (
+                <Sparkline data={s.history} color={s.sparkColor ?? C.muted} height={30}/>
+            )}
+        </Box>
+    );
+
+    return s.hint ? <Tooltip title={s.hint} placement="top" arrow>{tile}</Tooltip> : tile;
+}
+
+export function StatsRow({items}) {
+    return (
+        <Box
+            sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                gap: 1,
+                px: 1.0,
+                py: 0.8,
+            }}
+        >
+            {items.map((s, i) => <StatTile key={i} s={s}/>)}
         </Box>
     );
 }
@@ -717,14 +963,16 @@ export function StatsRow({items}) {
 /**
  * Drop-in replacement for <WeatherCard />.
  *
- * New additions to data.value:
- *   latitude       {number}   device / home lat  (for outdoor weather API)
- *   longitude      {number}   device / home lon
- *   apiBase        {string}   optional base URL for your Spring Boot server
- *                             e.g. "https://api.yourdomain.com" (default: same origin)
- *   weatherRefreshMs {number} how often to re-fetch outdoor weather (default: 10 min)
- *   topBarProps    {object}   static props for TopBar
- *   statsItemsFn   {fn}       optional (live, outdoor) => StatsRow items[]
+ * data.value:
+ *   attributes, deviceIds, height, width
+ *   apiBase          {string}  optional base URL for your Spring Boot server
+ *   weatherRefreshMs {number}  how often to re-fetch outdoor weather (default: 12 min)
+ *   topBarProps      {object}  static props for TopBar
+ *   statsItemsFn     {fn}      optional (live, outdoor, getHistory) => StatsRow items[]
+ *
+ * Optional outdoor fields used if your API returns them (all safely ignored otherwise):
+ *   apparentTemperature, humidity, windSpeed, uvIndex, pressure
+ * Optional forecast field: precipitationProbability
  */
 export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) => {
     const {messages, alertMessages} = useDeviceLiveData();
@@ -737,6 +985,9 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
     const [deviceList, setDeviceList] = useState([]);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [automationSummary, setAutomationSummary] = useState(null);
+    const [lastUpdated, setLastUpdated] = useState(null);
+    const now = useNow(15000);
+
     // Indoor sensor live data
     const [live, setLive] = useState({
         time: dayjs().format("HH:mm"),
@@ -749,7 +1000,7 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
     });
 
     // Outdoor weather from Open-Meteo via Spring Boot
-    const [outdoor, setOutdoor] = useState(null); // WeatherResponse shape
+    const [outdoor, setOutdoor] = useState(null);
     const [forecast, setForecast] = useState([]);
     const user = useMemo(() => JSON.parse(localStorage.getItem('user')), []);
     const {
@@ -758,7 +1009,7 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
         height,
         width,
         apiBase = "",
-        weatherRefreshMs = 12 * 60 * 1000, // 12 min
+        weatherRefreshMs = 12 * 60 * 1000,
         topBarProps = {
             userName: user?.firstName,
             userRoom: "Living room",
@@ -791,8 +1042,8 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
         };
 
         fetch_();
-        const id = setInterval(fetch_, weatherRefreshMs);
-        return () => clearInterval(id);
+        const timer = setInterval(fetch_, weatherRefreshMs);
+        return () => clearInterval(timer);
     }, [apiBase, weatherRefreshMs, coords]);
 
     // ── Bootstrap indoor devices ───────────────────────────────────────────
@@ -832,23 +1083,22 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
         if (deviceId === mainDevice) applyMainData(deviceId, allData);
         else applyOutdoorSensor(deviceId, allData);
     }, [messages, attributes, deviceIds, mainDevice]);
-    // ── History buffer: keeps last 2o min of readings per metric ────────────────
-    // Each entry: { ts: Date.now(), value: number }
-    const HISTORY_WINDOW_MS = 20 * 60 * 1000; // 20min
+
+    // ── History buffer: keeps last 20 min of readings per metric ───────────
+    const HISTORY_WINDOW_MS = 20 * 60 * 1000;
 
     const historyRef = useRef({
         temp: [], humid: [], aqi: [], co2: [],
         eCo2: [], ch2o: [], tvoc: [], lux: [],
     });
 
-    /** Append a new value and evict entries older than 20 min */
+    /** Append a new value and evict entries older than the window */
     function pushHistory(key, value) {
         if (value == null) return;
-        const now = Date.now();
-        const cutoff = now - HISTORY_WINDOW_MS;
+        const nowTs = Date.now();
+        const cutoff = nowTs - HISTORY_WINDOW_MS;
         const buf = historyRef.current[key] ?? [];
-        buf.push({ts: now, value});
-        // drop anything outside the window
+        buf.push({ts: nowTs, value});
         historyRef.current[key] = buf.filter(e => e.ts >= cutoff);
     }
 
@@ -872,7 +1122,6 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
             ch2oStatus: d.ch2oStatus ?? "",
         };
 
-        // ── push every numeric metric into the rolling buffer ─────────────────
         pushHistory("temp", next.temp);
         pushHistory("humid", next.humid);
         pushHistory("aqi", next.aqi);
@@ -882,7 +1131,8 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
         pushHistory("tvoc", next.tvoc);
         pushHistory("lux", next.lux);
 
-        setLive(next);
+        setLive(prev => ({...prev, ...next}));
+        setLastUpdated(Date.now());
     }
 
     function applyOutdoorSensor(_, d) {
@@ -892,6 +1142,7 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
             outHumid: d.humid ?? prev.outHumid,
             outLux: d.lux ?? prev.outLux,
         }));
+        setLastUpdated(Date.now());
     }
 
     useEffect(() => {
@@ -904,14 +1155,13 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
             .then(setAutomationSummary)
             .catch(() => setAutomationSummary(null));
     }, []);
+
     // ── Build weather prop for TopBar ──────────────────────────────────────
-    // Prefer the Open-Meteo outdoor data; fall back to live indoor sensor
     const weatherForTopBar = outdoor
         ? {
             ...outdoor,
             label: outdoor.conditionLabel,
             temp: `${outdoor.temperature.toFixed(1)}°C`,
-            // keep the richer shape too so buildMessage can use it
             conditionLabel: outdoor.conditionLabel,
             temperature: outdoor.temperature,
         }
@@ -922,68 +1172,76 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
     const mergedHomeStats = {...topBarProps.homeStats};
 
     // ── StatsRow items ─────────────────────────────────────────────────────
-    const fmt = (v, suffix = "") => v != null ? `${v}${suffix}` : "—";
+    const val = v => (v != null ? v : "—");
+    const dp = dewPoint(live.temp, live.humid);
 
     const liveStatsItems = statsItemsFn
-        ? statsItemsFn(live, outdoor, getHistory)   // expose getHistory for custom fns too
+        ? statsItemsFn(live, outdoor, getHistory)
         : [
             {
-                icon: <DeviceThermostat sx={{fontSize: 36, color: C.yellow}}/>,
-                label: "Temperature",
-                value: fmt(live.temp, " °C"),
-                history: getHistory("temp"),
-                sparkColor: C.yellow,
+                icon: <DeviceThermostat/>, iconColor: C.yellow,
+                label: "Temperature", value: val(live.temp), unit: "°C",
+                history: getHistory("temp"), sparkColor: C.yellow,
+                status: statusFns.temp(live.temp),
+                hint: "Comfort band: 18–27 °C",
             },
             {
-                icon: <OpacityIcon sx={{fontSize: 36, color: C.muted}}/>,
-                label: "Humidity",
-                value: fmt(live.humid, "%"),
-                history: getHistory("humid"),
+                icon: <OpacityIcon/>, iconColor: "#5ab4d6",
+                label: "Humidity", value: val(live.humid), unit: "%",
+                history: getHistory("humid"), sparkColor: "#5ab4d6",
+                status: statusFns.humid(live.humid),
+                hint: "Ideal indoor range: 30–60 %",
+            },
+            {
+                icon: <WaterDrop/>, iconColor: "#5ab4d6",
+                label: "Dew point", value: dp != null ? dp.toFixed(1) : "—", unit: "°C",
                 sparkColor: "#5ab4d6",
+                status: dewComfort(dp),
+                hint: "Calculated from temperature & humidity — how muggy the air feels",
             },
             {
-                icon: <AirIcon sx={{fontSize: 36, color: C.yellow}}/>,
-                label: "AQI",
-                value: fmt(live.aqi),
-                history: getHistory("aqi"),
-                sparkColor: C.yellow,
+                icon: <AirIcon/>, iconColor: C.yellow,
+                label: "AQI", value: val(live.aqi),
+                history: getHistory("aqi"), sparkColor: C.yellow,
+                status: statusFns.aqi(live.aqi),
+                hint: "0–50 good · 51–100 moderate · 100+ unhealthy",
             },
             {
-                icon: <Co2Icon sx={{fontSize: 36, color: C.muted}}/>,
-                label: "CO₂",
-                value: fmt(live.co2, " ppm"),
-                history: getHistory("co2"),
-                sparkColor: C.muted,
+                icon: <Co2Icon/>,
+                label: "CO₂", value: val(live.co2), unit: "ppm",
+                history: getHistory("co2"), sparkColor: C.muted,
+                status: statusFns.co2(live.co2),
+                hint: "Below 800 ppm is fresh; above 1200 ppm, open a window",
+            },
+            // {
+            //     icon: <Co2Icon/>,
+            //     label: "eCO₂", value: val(live.eCo2), unit: "ppm",
+            //     history: getHistory("eCo2"), sparkColor: C.muted,
+            //     status: statusFns.eCo2(live.eCo2),
+            //     hint: "Estimated CO₂ derived from VOC readings",
+            // },
+            {
+                icon: <GasMeterIcon/>,
+                label: "CH₂O", value: val(live.ch2o), unit: "ppb",
+                history: getHistory("ch2o"), sparkColor: C.muted,
+                status: statusFns.ch2o(live.ch2o),
+                hint: "Formaldehyde",
             },
             {
-                icon: <Co2Icon sx={{fontSize: 36, color: C.muted}}/>,
-                label: "eCO₂",
-                value: fmt(live.eCo2, " ppm"),
-                history: getHistory("eCo2"),
-                sparkColor: C.muted,
+                icon: <ScienceIcon/>,
+                label: "TVOC", value: val(live.tvoc), unit: "mg/m³",
+                history: getHistory("tvoc"), sparkColor: C.muted,
+                status: statusFns.tvoc(live.tvoc),
+                hint: "Total volatile organic compounds",
             },
             {
-                icon: <GasMeterIcon sx={{fontSize: 36, color: C.muted}}/>,
-                label: "Ch2o",
-                value: fmt(live.ch2o, " ppb"),
-                history: getHistory("ch2o"),
-                sparkColor: C.muted,
-            },
-            {
-                icon: <ScienceIcon sx={{fontSize: 36, color: C.muted}}/>,
-                label: "TVOC",
-                value: fmt(live.tvoc, " mg/m³"),
-                history: getHistory("tvoc"),
-                sparkColor: C.muted,
-            },
-            {
-                icon: <Lightbulb sx={{fontSize: 36, color: C.muted}}/>,
-                label: "Lux",
-                value: fmt(live.lux),
-                history: getHistory("lux"),
-                sparkColor: C.yellow,
+                icon: <Lightbulb/>, iconColor: C.yellow,
+                label: "Light", value: val(live.lux), unit: "lux",
+                history: getHistory("lux"), sparkColor: C.yellow,
+                status: statusFns.lux(live.lux),
             },
         ];
+
     const cardRef = useRef(null);
     useCardGlowEffect(cardRef, true);
     return (
@@ -996,12 +1254,11 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
                 backgroundColor: 'rgb(0 0 0 / 0%)',
                 borderRadius: '10px',
                 width,
-                boxShadow: "rgb(35 35 35) 0px 0px 120px 6px inset",
                 backdropFilter: "blur(4px)",
                 padding: '12px',
-                // backdropFilter: 'blur(4px)',
                 height,
                 pt: 1.4,
+                overflowY: "auto",
             }}
         >
             <div className="card-glow"/>
@@ -1035,6 +1292,14 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
                 automationSummary={automationSummary}
                 forecast={forecast}
                 locationName={locationName}
+            />
+
+            <InsightsRow
+                live={live}
+                outdoor={outdoor}
+                locationName={locationName}
+                lastUpdated={lastUpdated}
+                now={now}
             />
 
             <StatsRow items={liveStatsItems}/>

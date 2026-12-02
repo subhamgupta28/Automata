@@ -1,11 +1,7 @@
-import {
-    useNodes,
-    ViewportPortal,
-    useReactFlow, Panel
-} from '@xyflow/react';
+import {useNodes, useReactFlow, ViewportPortal} from '@xyflow/react';
 import Button from "@mui/material/Button";
 import {updatePosition, updateVirtualDevicePosition} from "../../services/apis.jsx";
-import {Card} from "@mui/material";
+import {Card, Typography} from "@mui/material";
 import SaveIcon from "@mui/icons-material/Save";
 import React from "react";
 
@@ -85,6 +81,8 @@ function NodeInfo({id, type, selected, position, absPosition, width, height, dat
                 // width: width * 2,
                 padding: '10px',
                 marginLeft: '15px',
+                border: "1.5px solid rgba(255,255,255,0.2)",
+                // background: "transparent",
                 borderRadius: '0px 0px 18px 18px',
             }}
         >
@@ -93,12 +91,12 @@ function NodeInfo({id, type, selected, position, absPosition, width, height, dat
             {/*<div>id: {id}</div>*/}
             {/*<div>type: {type}</div>*/}
             {/*<div>selected: {selected ? 'true' : 'false'}</div>*/}
-            <div>
+            <Typography fontSize={10}>
                 position: {position.x.toFixed(1)}, {position.y.toFixed(1)}
-            </div>
-            <div>
+            </Typography>
+            <Typography fontSize={10}>
                 dimensions: {width} × {height}
-            </div>
+            </Typography>
             {/*<div>data: {JSON.stringify(data, null, 2)}</div>*/}
         </Card>
     );

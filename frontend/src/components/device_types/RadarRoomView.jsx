@@ -1,13 +1,9 @@
-import {useState} from "react";
 import {Box} from "@mui/material";
 
 // ─── Palette ───────────────────────────────────────────────────────────────────
 const P = {
     bg: "transparent",
-    surface: "rgba(22,27,34,0.6)",
     border: "#30363D",
-    grid: "#1C2128",
-    text: "#E6EDF3",
     muted: "#8B949E",
     zone: [
         {fill: "rgba(56,139,253,0.08)", stroke: "#388BFD", label: "#388BFD"},
@@ -18,24 +14,42 @@ const P = {
 };
 
 // ─── Defaults ─────────────────────────────────────────────────────────────────
-const DEFAULT_ROOM = {width: 600, depth: 600};
 const DEFAULT_ZONES = [
     {name: "Zone A", xMin: -180, xMax: 180, yMin: 35, yMax: 180},
     {name: "Zone B", xMin: -180, xMax: 180, yMin: 185, yMax: 320},
     {name: "Zone C", xMin: -180, xMax: 180, yMin: 325, yMax: 480},
 ];
 
-// ─── Coordinate transform ──────────────────────────────────────────────────────
-function toSVG(x_cm, y_cm, room, svgW, svgH) {
-    const scaleX = svgW / room.width;
-    const scaleY = svgH / room.depth;
-    return {px: svgW / 2 + x_cm * scaleX, py: svgH - y_cm * scaleY};
+const SVG_W = 160;   // drawing width in px; height follows from the zones' aspect ratio
+const PAD_PX = 4;    // breathing room around the zones
+
+// ─── View: crop the drawing to the zones (no unused room space) ───────────────
+function makeView(zones, svgW, padPx) {
+    const minX = Math.min(...zones.map(z => z.xMin));
+    const maxX = Math.max(...zones.map(z => z.xMax));
+    const minY = Math.min(...zones.map(z => z.yMin));
+    const maxY = Math.max(...zones.map(z => z.yMax));
+    const scale = (svgW - 2 * padPx) / (maxX - minX);          // uniform scale, so zones aren't distorted
+    const svgH = Math.round((maxY - minY) * scale + 2 * padPx);
+    return {minX, minY, scale, padPx, svgW, svgH};
 }
 
+const VIEW = makeView(DEFAULT_ZONES, SVG_W, PAD_PX);
+
+// ─── Coordinate transform (sensor-relative cm -> svg px) ──────────────────────
+function toSVG(x_cm, y_cm, view) {
+    return {
+        px: view.padPx + (x_cm - view.minX) * view.scale,
+        py: view.svgH - view.padPx - (y_cm - view.minY) * view.scale,
+    };
+}
+
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
 // ─── Zone rect ────────────────────────────────────────────────────────────────
-function ZoneRect({zone, zoneIdx, room, svgW, svgH, occupied}) {
-    const tl = toSVG(zone.xMin, zone.yMax, room, svgW, svgH);
-    const br = toSVG(zone.xMax, zone.yMin, room, svgW, svgH);
+function ZoneRect({zone, zoneIdx, view, occupied}) {
+    const tl = toSVG(zone.xMin, zone.yMax, view);
+    const br = toSVG(zone.xMax, zone.yMin, view);
     const w = br.px - tl.px;
     const h = br.py - tl.py;
     const c = P.zone[zoneIdx];
@@ -63,9 +77,12 @@ function ZoneRect({zone, zoneIdx, room, svgW, svgH, occupied}) {
 }
 
 // ─── Target dot ───────────────────────────────────────────────────────────────
-function TargetDot({target, idx, room, svgW, svgH}) {
+function TargetDot({target, idx, view}) {
     if (!target.occupied) return null;
-    const {px, py} = toSVG(target.x, target.y, room, svgW, svgH);
+    const raw = toSVG(target.x, target.y, view);
+    // keep the dot and its labels inside the drawing even if the radar reports a point outside the zones
+    const px = clamp(raw.px, 10, view.svgW - 10);
+    const py = clamp(raw.py, 16, view.svgH - 16);
     const col = P.target[idx];
     return (
         <g>
@@ -85,42 +102,8 @@ function TargetDot({target, idx, room, svgW, svgH}) {
     );
 }
 
-// ─── Grid ─────────────────────────────────────────────────────────────────────
-function GridLines({room, svgW, svgH, step = 100}) {
-    const lines = [];
-    for (let x = -room.width / 2; x <= room.width / 2; x += step) {
-        const {px} = toSVG(x, 0, room, svgW, svgH);
-        lines.push(<line key={`vx${x}`} x1={px} y1={0} x2={px} y2={svgH} stroke={P.grid} strokeWidth={0.4}/>);
-        if (x !== 0)
-            lines.push(<text key={`lx${x}`} x={px} y={svgH - 2} textAnchor="middle" fontSize="6.5" fill={P.muted}
-                             fontFamily="monospace">{x}</text>);
-    }
-    for (let y = 0; y <= room.depth; y += step) {
-        const {py} = toSVG(0, y, room, svgW, svgH);
-        lines.push(<line key={`vy${y}`} x1={0} y1={py} x2={svgW} y2={py} stroke={P.grid} strokeWidth={0.4}/>);
-        if (y > 0)
-            lines.push(<text key={`ly${y}`} x={3} y={py + 3} fontSize="6.5" fill={P.muted}
-                             fontFamily="monospace">{y}</text>);
-    }
-    const origin = toSVG(0, 0, room, svgW, svgH);
-    lines.push(
-        <polygon key="sensor"
-                 points={`${origin.px},${origin.py - 8} ${origin.px - 5},${origin.py + 3} ${origin.px + 5},${origin.py + 3}`}
-                 fill="#58A6FF" opacity={0.8}
-        />
-    );
-    lines.push(
-        <text key="sensor-label" x={origin.px + 8} y={origin.py + 4} fontSize="7.5" fill="#58A6FF"
-              fontFamily="monospace">sensor</text>
-    );
-    return <>{lines}</>;
-}
-
 // ─── Main ─────────────────────────────────────────────────────────────────────
 export default function RadarRoomView({sensorData}) {
-    const SVG_W = 220;
-    const SVG_H = 200;
-
     const targets = (sensorData?.targets ?? []).map(t => ({
         id: t.id, occupied: !!t.occupied,
         x: t.x ?? 0, y: t.y ?? 0,
@@ -144,48 +127,23 @@ export default function RadarRoomView({sensorData}) {
         !!sensorData?.zoneC_occupied,
     ];
 
-    const [zones] = useState(DEFAULT_ZONES);
-    const [room] = useState(DEFAULT_ROOM);
-
-    const totalActive = targets.filter(t => t.occupied).length;
-
     return (
         <Box sx={{
+            border: `1px solid ${P.border}`,
+            borderRadius: "8px",
+            overflow: "hidden",
+            display: "inline-block",
+            lineHeight: 0,
             fontFamily: "monospace",
-            p: "10px",
-            display: "inline-flex",
-            flexDirection: "column",
-            gap: "8px",
-            minWidth: 0
         }}>
-            {/* ── Main row: map + targets ── */}
-            <Box sx={{display: "flex", gap: "8px", alignItems: "flex-start"}}>
-
-                {/* Map canvas */}
-                <Box sx={{
-                    border: `1px solid ${P.border}`,
-                    borderRadius: "8px",
-                    overflow: "hidden",
-                    flexShrink: 0,
-                    lineHeight: 0,
-                }}>
-                    <svg width={SVG_W} height={SVG_H} style={{display: "block"}}>
-                        <rect x={0} y={0} width={SVG_W} height={SVG_H} fill="rgba(13,17,23,0)"/>
-                        <GridLines room={room} svgW={SVG_W} svgH={SVG_H} step={60}/>
-                        {zones.map((z, i) => (
-                            <ZoneRect key={i} zone={z} zoneIdx={i} room={room} svgW={SVG_W} svgH={SVG_H}
-                                      occupied={zoneOccupied[i]}/>
-                        ))}
-                        {targets.map((t, i) => (
-                            <TargetDot key={t.id} target={t} idx={i} room={room} svgW={SVG_W} svgH={SVG_H}/>
-                        ))}
-                        <text x={SVG_W - 4} y={10} textAnchor="end" fontSize="6.5" fill={P.muted}
-                              fontFamily="monospace">cm
-                        </text>
-                    </svg>
-                </Box>
-            </Box>
-
+            <svg width={VIEW.svgW} height={VIEW.svgH} style={{display: "block"}}>
+                {DEFAULT_ZONES.map((z, i) => (
+                    <ZoneRect key={i} zone={z} zoneIdx={i} view={VIEW} occupied={zoneOccupied[i]}/>
+                ))}
+                {targets.map((t, i) => (
+                    <TargetDot key={t.id} target={t} idx={i} view={VIEW}/>
+                ))}
+            </svg>
         </Box>
     );
 }

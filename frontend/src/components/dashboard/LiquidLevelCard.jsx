@@ -20,7 +20,7 @@ import BoltIcon from "@mui/icons-material/Bolt";
 
 // [light, mid, deep]
 const TONES = {
-    normal: {light: [94, 234, 190], mid: [20, 184, 135], deep: [6, 95, 75]},
+    normal: {light: [234, 234, 220], mid: [184, 184, 170], deep: [90, 95, 80]},
     charging: {light: [125, 190, 255], mid: [47, 124, 240], deep: [22, 62, 150]},
     critical: {light: [255, 138, 128], mid: [230, 57, 57], deep: [122, 18, 24]},
 };
@@ -216,13 +216,13 @@ export default function LiquidLevelCard({
                 display: "flex",
                 flexDirection: "column",
                 gap: "5px",
-                p: "8px",
-                borderRadius: "14px",
+                p: "6px",
+                borderRadius: "12px",
                 color: "#fff",
                 backgroundImage: "none",
-                backgroundColor: "rgba(255,255,255,0.035)",
-                border: "1px solid",
-                borderColor: critical ? "rgba(255,90,90,0.45)" : "rgba(255,255,255,0.09)",
+                backgroundColor: "transparent",
+                border: "1.5px solid",
+                borderColor: critical ? "rgba(255,90,90,0.45)" : "rgba(255,255,255,0.2)",
                 transition: "border-color .4s",
             }}
         >
@@ -233,7 +233,7 @@ export default function LiquidLevelCard({
                 </Typography>
                 {statusText && (
                     <Box sx={{display: "flex", alignItems: "center", justifyContent: "center", gap: "4px"}}>
-                        <Box sx={{width: 5, height: 5, borderRadius: "50%", bgcolor: accent}}/>
+                        <Box sx={{width: 5, height: 5, borderRadius: "50%", backgroundColor: accent}}/>
                         <Typography sx={{fontSize: 9, lineHeight: 1.4, color: accent}}>{statusText}</Typography>
                     </Box>
                 )}
@@ -241,7 +241,12 @@ export default function LiquidLevelCard({
 
             {/* Battery terminal + tank */}
             <Box sx={{flex: 1, minHeight: 0, display: "flex", flexDirection: "column", alignItems: "center"}}>
-                <Box sx={{width: 30, height: 4, borderRadius: "3px 3px 0 0", bgcolor: "rgba(255,255,255,0.22)"}}/>
+                <Box sx={{
+                    width: 30,
+                    height: 4,
+                    borderRadius: "3px 3px 0 0",
+                    backgroundColor: "rgba(255,255,255,0.22)"
+                }}/>
                 <Box
                     role="meter"
                     aria-label={title || "Battery level"}
@@ -262,7 +267,8 @@ export default function LiquidLevelCard({
                         height: "100%",
                         overflow: "hidden",
                         borderRadius: "8px",
-                        bgcolor: "rgba(0,0,0,0.45)",
+                        backgroundColor: "transparent",
+                        // bgcolor: "rgba(0,0,0,0.45)",
                         // forces rounded clipping of the canvas in Safari
                         isolation: "isolate",
                     }}>
@@ -272,7 +278,7 @@ export default function LiquidLevelCard({
                         {[25, 50, 75].map((mark) => (
                             <Box key={mark} sx={{
                                 position: "absolute", right: 0, bottom: `${mark}%`,
-                                width: 7, height: "1px", bgcolor: "rgba(255,255,255,0.35)",
+                                width: 7, height: "1px", backgroundColor: "rgba(255,255,255,0.35)",
                             }}/>
                         ))}
 

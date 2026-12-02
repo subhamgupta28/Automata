@@ -24,9 +24,7 @@ import React, {memo, useEffect, useId, useMemo, useRef, useState} from "react";
 import {Card} from "@mui/material";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
-import SettingsIcon from "@mui/icons-material/Settings";
 
 import {useCachedDevices} from "../../services/AppCacheContext.jsx";
 import {useDeviceLiveData} from "../../services/DeviceDataProvider.jsx";
@@ -36,7 +34,7 @@ import {CustomModal} from "../home/CustomModal.jsx";
 import "../../App.css";
 
 // ─── constants ────────────────────────────────────────────────────────────────
-const GOOD = "#22D3A0";
+const GOOD = "#ffffff";
 const WARN = "#F59E0B";
 const BAD = "#EF4444";
 const MUTED = "#94A3B8";
@@ -53,7 +51,7 @@ const TEMP_SENSORS = [
     {label: "GPU", key: "gpu_temp", warn: 65, hot: 80},
     {label: "NVMe", key: "nvme_temp", warn: 55, hot: 70},
     {label: "Board", key: "board_temp", warn: 55, hot: 70},
-    {label: "DDR", key: "ddr_temp", warn: 65, hot: 80},
+    // {label: "DDR", key: "ddr_temp", warn: 65, hot: 80},
 ];
 
 // ─── pure helpers (exported for testing) ──────────────────────────────────────
@@ -187,10 +185,10 @@ function TrendTile({label, value, unit, color, data, min, max}) {
             background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)",
         }}>
             <Box sx={{display: "flex", justifyContent: "space-between", alignItems: "baseline"}}>
-                <Typography sx={{fontSize: 9, color: "text.disabled"}}>{label}</Typography>
-                <Typography sx={{fontSize: 11, fontWeight: 700, color}}>
+                <Typography sx={{fontSize: 11, color: "text.disabled"}}>{label}</Typography>
+                <Typography sx={{fontSize: 13, fontWeight: 700, color}}>
                     {value === null ? "—" : value.toFixed(1)}
-                    <span style={{fontSize: 9, fontWeight: 400, color: MUTED}}> {unit}</span>
+                    <span style={{fontSize: 10, fontWeight: 400, color: MUTED}}> {unit}</span>
                 </Typography>
             </Box>
             <Spark data={data} color={color} min={min} max={max}/>
@@ -210,8 +208,8 @@ function Chip({label, value, color = "#fff", tip}) {
             background: "rgba(255,255,255,0.03)",
             border: `1px solid ${color === "#fff" ? "rgba(255,255,255,0.06)" : `${color}44`}`,
         }}>
-            <Typography sx={{fontSize: 11, fontWeight: 700, lineHeight: 1.2, color}}>{value}</Typography>
-            <Typography sx={{fontSize: 8, color: "text.disabled"}}>{label}</Typography>
+            <Typography sx={{fontSize: 14, fontWeight: 700, lineHeight: 1.2, color}}>{value}</Typography>
+            <Typography sx={{fontSize: 12, color: "text.disabled"}}>{label}</Typography>
         </Box>
     );
     return tip ? <Tooltip title={tip} arrow>{body}</Tooltip> : body;
@@ -329,30 +327,30 @@ const SystemPanel = memo(function SystemPanel({device, title, messages}) {
             )}
 
             {/* NVMe health */}
-            {hasNvme && (
-                <Box sx={{display: "flex", gap: 0.75, flexWrap: "wrap"}}>
-                    <Chip label="NVMe" value={nvmeOk ? "OK" : "WARN"} color={nvmeOk ? GOOD : BAD}/>
-                    {parseNum(live.nvme_wear) !== null &&
-                        <Chip label="wear" value={`${live.nvme_wear}%`}
-                              color={parseNum(live.nvme_wear) >= 80 ? BAD : parseNum(live.nvme_wear) >= 50 ? WARN : "#fff"}/>}
-                    {parseNum(live.nvme_spare) !== null &&
-                        <Chip label="spare" value={`${live.nvme_spare}%`}
-                              color={parseNum(live.nvme_spare) <= 10 ? BAD : "#fff"}/>}
-                    {parseNum(live.nvme_power_on_hours) !== null &&
-                        <Chip label="power-on" value={`${parseNum(live.nvme_power_on_hours).toLocaleString()}h`}/>}
-                    {parseNum(live.nvme_unsafe_shutdowns) !== null &&
-                        <Chip label="unsafe shutdowns" value={live.nvme_unsafe_shutdowns}
-                              tip="Power loss / hard shutdowns recorded by the drive"/>}
-                </Box>
-            )}
+            {/*{hasNvme && (*/}
+            {/*    <Box sx={{display: "flex", gap: 0.75, flexWrap: "wrap"}}>*/}
+            {/*        <Chip label="NVMe" value={nvmeOk ? "OK" : "WARN"} color={nvmeOk ? GOOD : BAD}/>*/}
+            {/*        {parseNum(live.nvme_wear) !== null &&*/}
+            {/*            <Chip label="wear" value={`${live.nvme_wear}%`}*/}
+            {/*                  color={parseNum(live.nvme_wear) >= 80 ? BAD : parseNum(live.nvme_wear) >= 50 ? WARN : "#fff"}/>}*/}
+            {/*        {parseNum(live.nvme_spare) !== null &&*/}
+            {/*            <Chip label="spare" value={`${live.nvme_spare}%`}*/}
+            {/*                  color={parseNum(live.nvme_spare) <= 10 ? BAD : "#fff"}/>}*/}
+            {/*        {parseNum(live.nvme_power_on_hours) !== null &&*/}
+            {/*            <Chip label="power-on" value={`${parseNum(live.nvme_power_on_hours).toLocaleString()}h`}/>}*/}
+            {/*        {parseNum(live.nvme_unsafe_shutdowns) !== null &&*/}
+            {/*            <Chip label="unsafe shutdowns" value={live.nvme_unsafe_shutdowns}*/}
+            {/*                  tip="Power loss / hard shutdowns recorded by the drive"/>}*/}
+            {/*    </Box>*/}
+            {/*)}*/}
 
             {/* network */}
-            {hasNet && (
-                <Typography sx={{fontSize: 10, color: "text.secondary"}}>
-                    ↓ {live.netRxBytes ?? "—"} <span style={{opacity: 0.4}}>·</span> ↑ {live.netTxBytes ?? "—"}
-                    <span style={{opacity: 0.5}}> total since boot</span>
-                </Typography>
-            )}
+            {/*{hasNet && (*/}
+            {/*    <Typography sx={{fontSize: 10, color: "text.secondary"}}>*/}
+            {/*        ↓ {live.netRxBytes ?? "—"} <span style={{opacity: 0.4}}>·</span> ↑ {live.netTxBytes ?? "—"}*/}
+            {/*        <span style={{opacity: 0.5}}> total since boot</span>*/}
+            {/*    </Typography>*/}
+            {/*)}*/}
         </Box>
     );
 });
@@ -389,8 +387,9 @@ export const SystemMetricsCardNode = React.memo(({id, data}) => {
                     height: "100%",
                     minWidth,
                     borderRadius: "12px",
-                    boxShadow: "rgb(30 30 30) 0px 0px 36px 6px inset",
+                    // boxShadow: "rgb(30 30 30) 0px 0px 36px 6px inset",
                     backdropFilter: "blur(4px)",
+                    border: "1.5px solid rgba(255,255,255,0.2)",
                     position: "relative",
                     overflow: "hidden",
                     display: "flex",
@@ -399,15 +398,15 @@ export const SystemMetricsCardNode = React.memo(({id, data}) => {
             >
                 <div className="card-glow"/>
 
-                <Box sx={{
-                    display: "flex", alignItems: "center", justifyContent: "space-between",
-                    px: "15px", pt: "6px", flexShrink: 0,
-                }}>
-                    <Typography sx={{fontWeight: "bold", fontSize: "12px"}}>{name || "System"}</Typography>
-                    <IconButton onClick={() => setIsModalOpen(true)} size="small">
-                        <SettingsIcon style={{fontSize: 12}}/>
-                    </IconButton>
-                </Box>
+                {/*<Box sx={{*/}
+                {/*    display: "flex", alignItems: "center", justifyContent: "space-between",*/}
+                {/*    px: "15px", pt: "6px", flexShrink: 0,*/}
+                {/*}}>*/}
+                {/*    <Typography sx={{fontWeight: "bold", fontSize: "12px"}}>{name || "System"}</Typography>*/}
+                {/*    <IconButton onClick={() => setIsModalOpen(true)} size="small">*/}
+                {/*        <SettingsIcon style={{fontSize: 12}}/>*/}
+                {/*    </IconButton>*/}
+                {/*</Box>*/}
 
                 <Box sx={{display: "flex", flex: 1, minHeight: 0, overflow: "hidden"}}>
                     {deviceList.length === 0 ? (
