@@ -2,8 +2,6 @@ import React, {useEffect, useRef, useState} from "react";
 import {Card} from "@mui/material";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import IconButton from "@mui/material/IconButton";
-import SettingsIcon from "@mui/icons-material/Settings";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 
@@ -67,9 +65,9 @@ function BatteryBar({batteryPercent, lowBatteryThreshold = LOW_BATTERY_THRESHOLD
             sx={{
                 width: 110,
                 height: 25,
-                border: "1px solid #2A2A2A",
+                border: "1px solid",
                 padding: "4px",
-                borderRadius: "4px",
+                borderRadius: "6px",
                 display: "flex",
                 gap: "6px",
             }}
@@ -253,7 +251,6 @@ const SingleBatteryCard = React.memo(({deviceId, vid, name, messages, attributes
             display: "flex",
             flexDirection: "column",
             // gap: "5px",
-            p: "10px",
             // Divider between cards — left border on 2nd and 3rd
             overflow: "hidden",
         }}>
@@ -324,7 +321,7 @@ export const BatteryCardNode = React.memo(({id, data, isConnectable, selected}) 
                     height: "100%",
                     minWidth: width,
                     borderRadius: "12px",
-                    boxShadow: "rgb(35 35 35) 0px 0px 120px 6px inset",
+                    // boxShadow: "rgb(35 35 35) 0px 0px 60px 6px inset",
                     backdropFilter: "blur(4px)",
                     position: "relative",
                     overflow: "hidden",
@@ -336,21 +333,22 @@ export const BatteryCardNode = React.memo(({id, data, isConnectable, selected}) 
                 <div className="card-glow"/>
 
                 {/* Node header — name + settings gear, same layout as carousel node */}
-                <Box sx={{
-                    display: "flex", alignItems: "center", justifyContent: "space-between",
-                    px: "15px", pt: "6px",
-                    flexShrink: 0,
-                }}>
-                    <Typography sx={{fontWeight: "bold", fontSize: "12px"}}>
-                        {name}
-                    </Typography>
-                    <IconButton onClick={() => setIsModalOpen(true)} size="small">
-                        <SettingsIcon style={{fontSize: 12}}/>
-                    </IconButton>
-                </Box>
+                {/*<Box sx={{*/}
+                {/*    display: "flex", alignItems: "center", justifyContent: "space-between",*/}
+                {/*    px: "15px", pt: "6px",*/}
+                {/*    flexShrink: 0,*/}
+                {/*}}>*/}
+                {/*    <Typography sx={{fontWeight: "bold", fontSize: "12px"}}>*/}
+                {/*        {name}*/}
+                {/*    </Typography>*/}
+                {/*    <IconButton onClick={() => setIsModalOpen(true)} size="small">*/}
+                {/*        <SettingsIcon style={{fontSize: 12}}/>*/}
+                {/*    </IconButton>*/}
+                {/*</Box>*/}
 
                 {/* Three battery cards side-by-side */}
-                <Box sx={{display: "flex", flex: 1, minHeight: 0, overflow: "hidden"}}>
+                <Box
+                    sx={{display: "flex", flex: 1, minHeight: 0, overflow: "hidden", justifyContent: "space-between",}}>
                     {deviceList?.map((device) => {
                         // const deviceName = devices?.find(d => d.id === deviceId)?.name ?? deviceId;
                         return (

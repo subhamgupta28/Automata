@@ -178,11 +178,12 @@ export const SpotifyPlayer = React.memo(({id, data, isConnectable, selected}) =>
     return (
         <Box
             sx={{
-                width: 380,
-                height: 180,
-                borderRadius: "6px",
+                width: 255,
+                height: 210,
+                borderRadius: "12px",
                 overflow: 'hidden',
                 position: 'relative',
+                border: "1px solid rgba(255,255,255,0.2)",
                 flexShrink: 0,
             }}
         >
@@ -191,15 +192,20 @@ export const SpotifyPlayer = React.memo(({id, data, isConnectable, selected}) =>
                 sx={{
                     position: 'absolute',
                     inset: -10,
-                    backgroundImage: albumArt ? `url(${albumArt})` : undefined,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
-                    backgroundColor: albumArt ? undefined : '#1a1a1a',
-                    filter: 'blur(18px)',
-                    transform: 'scale(1.15)',
-                    transition: 'background-image 0.4s ease',
-                    // Dim the background when paused
-                    opacity: isPaused ? 0.45 : 1,
+                    overflow: 'hidden',
+
+                    '&::before': {
+                        content: '""',
+                        position: 'absolute',
+                        inset: 0,
+                        backgroundImage: albumArt ? `url(${albumArt})` : undefined,
+                        backgroundSize: 'cover',
+                        backgroundPosition: 'center',
+                        filter: 'blur(10px)',
+                        transform: 'scale(1.15)',
+                        opacity: isPaused ? 0.15 : 0.25,
+                        transition: 'opacity 0.4s ease, background-image 0.4s ease',
+                    },
                 }}
             />
 
