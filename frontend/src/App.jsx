@@ -7,7 +7,7 @@ import SideDrawer from "./components/custom_drawer/SideDrawer.jsx";
 import {AuthProvider, useAuth} from "./components/auth/AuthContext.jsx";
 import {DeviceDataProvider, useDeviceLiveData} from "./services/DeviceDataProvider.jsx";
 import './utils/Glow.css'
-import StarfieldBackground from "./components/integrations/StarfieldBackground.jsx";
+import SnowfallBackground from "./components/integrations/SnowfallBackground.jsx";
 import isEmpty from "./utils/Helper.jsx";
 import {HomeProvider} from "./components/home/HomeContext.jsx";
 
@@ -92,7 +92,7 @@ function AuthenticatedApp() {
     if (isEmpty(user)) {
         return (
             <main style={{position: 'relative'}}>
-                <StarfieldBackground/>
+                <SnowfallBackground/>
                 <SideDrawer/>
             </main>
         );
@@ -101,7 +101,7 @@ function AuthenticatedApp() {
     return (
         <HomeProvider>
             <DeviceDataProvider>
-                <StarfieldBackground/>
+                <SnowfallBackground/>
                 <AppContent/>
             </DeviceDataProvider>
         </HomeProvider>
