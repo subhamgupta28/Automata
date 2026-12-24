@@ -179,7 +179,7 @@ export const VirtualDevice = React.memo(({id, data, isConnectable, selected}) =>
                     // boxShadow: "rgb(35 35 35) 0px 0px 120px 6px inset",
                     border: "1.5px solid rgba(255,255,255,0.2)",
                     // border: `1px solid ${C.border}`,
-                    backdropFilter: 'blur(4px)',
+                    backdropFilter: 'blur(1px)',
                     backgroundColor: 'rgb(0 0 0 / 10%)',
                     minHeight: height, height: '100%', minWidth: width,
                     borderRadius: '10px', padding: '0px',

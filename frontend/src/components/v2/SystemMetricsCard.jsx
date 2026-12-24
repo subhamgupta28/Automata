@@ -388,7 +388,7 @@ export const SystemMetricsCardNode = React.memo(({id, data}) => {
                     minWidth,
                     borderRadius: "12px",
                     // boxShadow: "rgb(30 30 30) 0px 0px 36px 6px inset",
-                    backdropFilter: "blur(4px)",
+                    backdropFilter: "blur(1px)",
                     border: "1.5px solid rgba(255,255,255,0.2)",
                     position: "relative",
                     overflow: "hidden",

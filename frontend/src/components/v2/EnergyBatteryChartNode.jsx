@@ -147,7 +147,7 @@ export const EnergyBatteryChartNode = React.memo(({id, data, isConnectable, sele
             // Height follows the content so the node actually shrinks; width still comes from the node setting
             height: '100%', minWidth: width, padding: '8px 10px', borderRadius: '12px',
             // boxShadow: "rgb(35 35 35) 0px 0px 120px 6px inset",
-            backdropFilter: 'blur(4px)',
+            backdropFilter: 'blur(1px)',
             border: "1px solid rgba(255,255,255,0.2)",
         }}>
             <div className="card-glow"/>
