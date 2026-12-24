@@ -1,5 +1,6 @@
-import React, {useEffect, useRef} from "react";
+import React, {useEffect, useId, useRef, useState} from "react";
 import {useNodes, ViewportPortal} from "@xyflow/react";
+import {getGrainTile, GRAIN_SIZE, noise} from "./snowTexture.js";
 
 const MAX_DEPTH = 16;      // px, in flow coordinates
 const FILL_SECONDS = 180;  // roughly how long a full cap takes to build up
@@ -50,24 +51,31 @@ const deposit = (heights) => {
 
 const toPath = (heights, width) => {
     const step = width / (heights.length - 1);
-    const top = heights.map((h, i) => [i * step, HEADROOM + surface(i * step, width) - h]);
-    let d = `M ${top[0][0]} ${top[0][1]}`;
-    for (let i = 1; i < top.length; i++) {
-        const [px, py] = top[i - 1];
-        const [x, y] = top[i];
-        d += ` Q ${px} ${py} ${(px + x) / 2} ${(py + y) / 2}`;
+    const points = (heights.length - 1) * 2;
+    let d = "";
+    let grains = "";
+    // Jagged top edge, sampled twice per column.
+    for (let p = 0; p <= points; p++) {
+        const x = p * step / 2;
+        const h = (heights[Math.floor(p / 2)] + heights[Math.ceil(p / 2)]) / 2;
+        const y = HEADROOM + surface(x, width) - h;
+        d += `${p ? "L" : "M"} ${x} ${y - (noise(p) - 0.5) * 2.4 * Math.min(1, h / 3)} `;
+        if (h > 2 && noise(p + 31) > 0.4) {
+            grains += `M ${x + noise(p + 5) * 3} ${y - 1 - noise(p + 11) * 3} h 1.4 v 1.4 h -1.4 Z `;
+        }
     }
-    d += ` L ${width} ${top[top.length - 1][1]}`;
     // Back along the card edge, overlapping by 1px only where there is snow.
     for (let i = heights.length - 1; i >= 0; i--) {
         const x = i * step;
-        d += ` L ${x} ${HEADROOM + surface(x, width) + Math.min(1, heights[i])}`;
+        d += `L ${x} ${HEADROOM + surface(x, width) + Math.min(1, heights[i])} `;
     }
-    return `${d} Z`;
+    return `${d}Z ${grains}`;
 };
 
 const SnowCap = ({id, x, y, width}) => {
     const pathRef = useRef(null);
+    const patternId = useId();
+    const [grain] = useState(() => getGrainTile().toDataURL());
 
     useEffect(() => {
         const heights = getHeights(id, Math.max(8, Math.round(width / COLUMN)));
@@ -96,7 +104,12 @@ const SnowCap = ({id, x, y, width}) => {
                 filter: "drop-shadow(0 2px 2px rgba(120,160,210,0.45))",
             }}
         >
-            <path ref={pathRef} fill="#eef5ff"/>
+            <defs>
+                <pattern id={patternId} width={GRAIN_SIZE} height={GRAIN_SIZE} patternUnits="userSpaceOnUse">
+                    <image href={grain} width={GRAIN_SIZE} height={GRAIN_SIZE}/>
+                </pattern>
+            </defs>
+            <path ref={pathRef} fill={`url(#${patternId})`}/>
         </svg>
     );
 };

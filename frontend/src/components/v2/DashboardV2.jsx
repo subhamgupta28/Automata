@@ -127,7 +127,7 @@ function DashboardDetail() {
 
         fetch();
     }, [])
-    const defaultViewport = useMemo(() => ({x: -10, y: 40, zoom: 0.88}), []);
+    const defaultViewport = useMemo(() => ({x: -10, y: 65, zoom: 0.86}), []);
 
     const onNodeContextMenu = useCallback(
         (event, node) => {

@@ -1254,7 +1254,7 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
                 backgroundColor: 'rgb(0 0 0 / 0%)',
                 borderRadius: '10px',
                 width,
-                backdropFilter: "blur(4px)",
+                backdropFilter: "blur(1px)",
                 padding: '12px',
                 height,
                 pt: 1.4,
