@@ -27,6 +27,7 @@ import {BatteryCardNode} from "./BatteryCard.jsx";
 import {useIsMobile} from "../../utils/useIsMobile.jsx";
 import {SpotifyPlayer} from "../integrations/SpotifyPlayer.jsx";
 import SystemMetricsCardNode from "./SystemMetricsCard.jsx";
+import SnowCaps from "../integrations/SnowCaps.jsx";
 
 
 const nodeTypes = {
@@ -195,6 +196,7 @@ function DashboardDetail() {
                 {/*    <AutomationSummaryBar/>*/}
                 {/*</Panel>*/}
                 <Controls orientation="horizontal"/>
+                <SnowCaps/>
                 {menu && (
                     <CustomModal
                         map={null}
