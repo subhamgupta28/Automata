@@ -103,7 +103,7 @@ const SnowfallBackground = () => {
             // Shade the lower part, only where there is snow.
             const shade = bankCtx.createLinearGradient(0, height - GROUND_DEPTH, 0, height);
             shade.addColorStop(0, "rgba(70,100,140,0)");
-            shade.addColorStop(1, "rgba(70,100,140,0.55)");
+            shade.addColorStop(1, "rgb(220 220 220 / 0.55)");
             bankCtx.globalCompositeOperation = "source-atop";
             bankCtx.fillStyle = shade;
             bankCtx.fillRect(0, 0, width, height);
@@ -133,7 +133,7 @@ const SnowfallBackground = () => {
             }
             if (now > nextAngle) {
                 targetAngle = random(-0.75, 0.75); // radians, about 43° either way
-                nextAngle = now + random(5000, 14000);
+                nextAngle = now + random(15000, 30000);
             }
             intensity += (targetIntensity - intensity) * dt * 0.35;
             angle += (targetAngle - angle) * dt * 0.5;
