@@ -13,7 +13,6 @@ import {
     CheckCircleOutline,
     DeviceThermostat,
     ErrorOutline,
-    Lightbulb,
     Masks,
     Place,
     SignalWifiStatusbarConnectedNoInternet4,
@@ -882,7 +881,7 @@ function StatTile({s}) {
                 // },
             }}
         >
-            <Box sx={{px: 1.5, pt: 1.1, pb: 0.8}}>
+            <Box sx={{px: 1.5, pt: 1.1, pb: 2.3}}>
                 {/* label + status */}
                 <Box sx={{display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1}}>
                     <Box sx={{display: "flex", alignItems: "center", gap: 0.6, minWidth: 0}}>
@@ -934,9 +933,12 @@ function StatTile({s}) {
                 {/*)}*/}
             </Box>
 
-            {hasSpark && (
-                <Sparkline data={s.history} color={s.sparkColor ?? C.muted} height={30}/>
-            )}
+            <div style={{position: 'absolute', width: '100%', bottom: 0, opacity: '0.5'}}>
+                {hasSpark && (
+                    <Sparkline data={s.history} color={s.sparkColor ?? C.muted} height={30}/>
+                )}
+            </div>
+
         </Box>
     );
 
@@ -1234,12 +1236,12 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
                 status: statusFns.tvoc(live.tvoc),
                 hint: "Total volatile organic compounds",
             },
-            {
-                icon: <Lightbulb/>, iconColor: C.yellow,
-                label: "Light", value: val(live.lux), unit: "lux",
-                history: getHistory("lux"), sparkColor: C.yellow,
-                status: statusFns.lux(live.lux),
-            },
+            // {
+            //     icon: <Lightbulb/>, iconColor: C.yellow,
+            //     label: "Light", value: val(live.lux), unit: "lux",
+            //     history: getHistory("lux"), sparkColor: C.yellow,
+            //     status: statusFns.lux(live.lux),
+            // },
         ];
 
     const cardRef = useRef(null);
@@ -1254,7 +1256,7 @@ export const WeatherCardV2 = React.memo(({id, data, isConnectable, selected}) =>
                 backgroundColor: 'rgb(0 0 0 / 0%)',
                 borderRadius: '10px',
                 width,
-                backdropFilter: "blur(1px)",
+                backdropFilter: "blur(4px)",
                 padding: '12px',
                 height,
                 pt: 1.4,
